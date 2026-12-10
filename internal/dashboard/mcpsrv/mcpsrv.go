@@ -73,7 +73,14 @@ func (s *Server) verify(ctx context.Context, token string, _ *http.Request) (*au
 		return nil, err
 	}
 	if !p.AllowSurface(authz.SurfaceMCP) {
-		return nil, fmt.Errorf("%w: key lacks scope mcp", auth.ErrInvalidToken)
+		// A valid key without scope "mcp": no scopes and no principal, so
+		// RequireBearerToken answers 403 insufficient_scope (like /v1 does for
+		// keys without "inference") instead of 401 invalid_token.
+		ti := &auth.TokenInfo{UserID: p.UserID}
+		if k.ExpiresAt != nil {
+			ti.Expiration = *k.ExpiresAt
+		}
+		return ti, nil
 	}
 	ti := &auth.TokenInfo{UserID: p.UserID, Scopes: []string{string(authz.ScopeMCP)}, Extra: map[string]any{"mbx": principalInfo{p: p, rateLimit: k.RateLimitPerMinute}}}
 	if k.ExpiresAt != nil {
@@ -91,7 +98,8 @@ func (s *Server) Handler() http.Handler {
 		PropagateRequestCancellation: true,
 		DisableLocalhostProtection:   true, // Origin is validated below; Host may legitimately be localhost behind a proxy
 	})
-	protected := auth.RequireBearerToken(s.verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
+	protected := auth.RequireBearerToken(s.verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true,
+		Scopes: []string{string(authz.ScopeMCP)}})(h)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Get("Origin"); o != "" && !strings.EqualFold(o, s.Origin) {
 			httpx.WriteError(w, r, s.Log, apierr.New(apierr.Forbidden, "origin not allowed"))
