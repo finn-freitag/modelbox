@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -341,4 +342,32 @@ func TestGateLoadFailure(t *testing.T) {
 	}
 	rel()
 
+}
+
+// whisper-server only starts after the first model file exists, so an
+// unreachable server with an empty models dir must count as healthy (the
+// dashboard schedules nothing on unhealthy drivers), but not once models exist.
+func TestProbeIdleWithoutModels(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close() // nothing listens there now
+	dir := t.TempDir()
+	d, err := NewWithConfig(drivers.Env{}, Config{URL: "http://" + addr, ModelsDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, _ := d.Probe(context.Background())
+	if !info.Healthy || !strings.Contains(info.Message, "idle") {
+		t.Fatalf("empty models dir: probe = %+v", info)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ggml-tiny.bin"), modelData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = d.Probe(context.Background())
+	if info.Healthy {
+		t.Fatalf("model present, server down: probe = %+v", info)
+	}
 }

@@ -277,7 +277,17 @@ func (d *Driver) Probe(ctx context.Context) (drivers.DriverInfo, error) {
 	}
 	resp, err := d.api.Do(req)
 	if err != nil {
-		info.Message = "whisper-server unreachable (it starts once the first model is downloaded): " + err.Error()
+		// whisper-server cannot start without a model file: the compose service
+		// waits until the agent downloaded the first one. With no model on disk
+		// an unreachable server is the expected idle state, and the driver must
+		// report healthy, otherwise the dashboard never schedules the first
+		// whisper deployment (chicken-and-egg).
+		if models, lerr := d.List(ctx); lerr == nil && len(models) == 0 {
+			info.Healthy = true
+			info.Message = "idle: whisper-server starts once the first model is downloaded"
+			return info, nil
+		}
+		info.Message = "whisper-server unreachable: " + err.Error()
 		return info, nil
 	}
 	defer resp.Body.Close()
