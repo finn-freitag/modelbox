@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/finn-freitag/modelbox/internal/dashboard/store"
 )
 
 // ollamaMessage is a chat message in ollama's native format.
@@ -213,9 +215,7 @@ func streamErrorMessage(err error) (msg, code string) {
 	switch {
 	case errors.As(err, &ue):
 		m := ue.Message
-		if len(m) > 500 {
-			m = m[:500]
-		}
+		m = store.TruncateUTF8(m, 500)
 		return "model backend error: " + m, "upstream_error"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "request timed out", "upstream_timeout"

@@ -40,6 +40,10 @@ import (
 // a renewal (the node swaps its certificates asynchronously).
 const RenewalGrace = 10 * time.Minute
 
+// RenewInterval is the minimum time between two certificate renewals of a
+// node.
+const RenewInterval = time.Hour
+
 // NodeSession is one connected control stream (implemented by nodesrv).
 type NodeSession interface {
 	// Send enqueues a message without blocking. It returns false when the
@@ -77,6 +81,9 @@ type Core struct {
 	sessMu   sync.Mutex
 	sessions map[string]NodeSession
 
+	advMu       sync.Mutex
+	advRejected map[string]string // node id -> last rejected advertise_url (audit once)
+
 	settingsMu sync.RWMutex
 	settings   store.Settings
 
@@ -86,7 +93,7 @@ type Core struct {
 // New creates the service and loads settings.
 func New(ctx context.Context, st *store.Store, cat *catalogsvc.Service, ev *events.Broker, ca *pki.CA, cfg *config.Config, log *slog.Logger) (*Core, error) {
 	c := &Core{Store: st, Catalog: cat, Events: ev, CA: ca, Cfg: cfg, Log: log,
-		nodeLocks: map[string]*sync.Mutex{}, sessions: map[string]NodeSession{}, now: time.Now}
+		nodeLocks: map[string]*sync.Mutex{}, sessions: map[string]NodeSession{}, advRejected: map[string]string{}, now: time.Now}
 	s, err := st.Q().GetSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -300,10 +307,9 @@ func (c *Core) Run(ctx context.Context) {
 
 func forbidden() error { return apierr.New(apierr.Forbidden, "insufficient permissions") }
 
+// trimLen trims space and truncates s to at most n bytes without splitting
+// a UTF-8 sequence (PostgreSQL rejects invalid UTF-8); invalid input bytes are
+// replaced.
 func trimLen(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) > n {
-		s = s[:n]
-	}
-	return s
+	return store.TruncateUTF8(strings.TrimSpace(s), n)
 }

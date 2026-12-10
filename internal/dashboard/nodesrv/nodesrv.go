@@ -7,6 +7,11 @@
 // registers the session and enqueues Welcome. One goroutine owns all sends;
 // a full send queue resets the stream (the agent reconnects and gets a fresh
 // Welcome). The dashboard pings every 30 s and drops streams silent for 60 s.
+//
+// Revocation is re-checked right after the session is registered (closing the
+// race with a concurrent RevokeNode) and then on every ping tick, so a revoked
+// node never keeps a live control stream. Agent messages are rate limited per
+// stream (token bucket); a node exceeding it is disconnected.
 package nodesrv
 
 import (
@@ -43,15 +48,23 @@ type Server struct {
 	Timeout      time.Duration // default 60s
 	HelloTimeout time.Duration // default 30s
 	QueueSize    int           // default 512
+	// MsgRate / MsgBurst bound the agent messages per stream (token bucket,
+	// messages per second); exceeding it closes the stream.
+	MsgRate  float64 // default 20
+	MsgBurst float64 // default 200
 
 	enrollLimit *auth.Limiter
 	nonce       atomic.Uint64
 }
 
+// MaxRecvMsgSize caps one agent message (Hello with all deployment
+// statuses is the largest).
+const MaxRecvMsgSize = 1 << 20
+
 // New returns a server with default timings.
 func New(c *core.Core, log *slog.Logger) *Server {
 	return &Server{Core: c, Log: log, PingInterval: 30 * time.Second, Timeout: 60 * time.Second,
-		HelloTimeout: 30 * time.Second, QueueSize: 512, enrollLimit: auth.NewLimiter()}
+		HelloTimeout: 30 * time.Second, QueueSize: 512, MsgRate: 20, MsgBurst: 200, enrollLimit: auth.NewLimiter()}
 }
 
 // GRPCServer builds a grpc.Server with TLS creds, size limits and keepalive
@@ -59,7 +72,7 @@ func New(c *core.Core, log *slog.Logger) *Server {
 func (s *Server) GRPCServer(creds credentials.TransportCredentials) *grpc.Server {
 	g := grpc.NewServer(
 		grpc.Creds(creds),
-		grpc.MaxRecvMsgSize(4<<20),
+		grpc.MaxRecvMsgSize(MaxRecvMsgSize),
 		grpc.MaxConcurrentStreams(16),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 30 * time.Second, Timeout: 20 * time.Second}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second, PermitWithoutStream: true}),
@@ -193,10 +206,17 @@ func (s *Server) Connect(stream modelboxv1.Control_ConnectServer) error {
 		return status.Error(codes.Internal, "internal error")
 	}
 	defer s.Core.NodeDisconnected(id.NodeID, sess)
+	// A RevokeNode between identity() and the registration above found no
+	// session to close: check again now that the session is visible.
+	if err := s.Core.AuthenticateNode(ctx, id); err != nil {
+		log.Warn("node revoked while connecting", "err", err)
+		return err
+	}
 
 	ping := time.NewTicker(s.PingInterval)
 	defer ping.Stop()
 	lastSeen := time.Now()
+	bucket := tokenBucket{rate: s.MsgRate, burst: s.MsgBurst, tokens: s.MsgBurst, last: time.Now()}
 	for {
 		select {
 		case <-ctx.Done():
@@ -216,6 +236,10 @@ func (s *Server) Connect(stream modelboxv1.Control_ConnectServer) error {
 				return err
 			}
 		case <-ping.C:
+			if err := s.Core.AuthenticateNode(ctx, id); err != nil {
+				log.Warn("node certificate no longer accepted, closing stream", "err", err)
+				return err
+			}
 			if time.Since(lastSeen) > s.Timeout {
 				log.Warn("node silent, closing stream", "silence", time.Since(lastSeen).Round(time.Second))
 				return status.Error(codes.DeadlineExceeded, "no messages received")
@@ -225,9 +249,32 @@ func (s *Server) Connect(stream modelboxv1.Control_ConnectServer) error {
 			}
 		case m := <-recv:
 			lastSeen = time.Now()
+			if !bucket.take(lastSeen) {
+				log.Warn("node exceeds the control message rate, closing stream", "rate", s.MsgRate, "burst", s.MsgBurst)
+				return status.Error(codes.ResourceExhausted, "too many control messages")
+			}
 			s.handle(ctx, id.NodeID, m, sess, log)
 		}
 	}
+}
+
+// tokenBucket is a single-goroutine token bucket (one per stream).
+type tokenBucket struct {
+	rate, burst, tokens float64
+	last                time.Time
+}
+
+func (b *tokenBucket) take(now time.Time) bool {
+	if b.rate <= 0 {
+		return true
+	}
+	b.tokens = min(b.burst, b.tokens+now.Sub(b.last).Seconds()*b.rate)
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
 }
 
 func (s *Server) handle(ctx context.Context, nodeID string, m *modelboxv1.AgentMessage, sess *session, log *slog.Logger) {

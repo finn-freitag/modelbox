@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -96,14 +97,9 @@ func (c *Core) Enroll(ctx context.Context, req *modelboxv1.EnrollRequest, peerIP
 	if !pki.FingerprintsEqual(tok.CAFingerprint, c.CA.Fingerprint()) {
 		return nil, status.Error(codes.PermissionDenied, "enrollment token belongs to another dashboard")
 	}
-	adv := strings.TrimSpace(req.GetAdvertiseUrl())
-	u, err := url.Parse(adv)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
-		return nil, status.Error(codes.InvalidArgument, "advertise_url must be https://host:port")
-	}
-	host, err := pki.HostFromURL(adv)
+	adv, host, err := validateAdvertiseURL(req.GetAdvertiseUrl())
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "advertise_url: invalid host")
+		return nil, err
 	}
 	hostname := trimLen(req.GetHostname(), 100)
 	newID := store.NewID()
@@ -157,6 +153,43 @@ func (c *Core) Enroll(ctx context.Context, req *modelboxv1.EnrollRequest, peerIP
 	return &modelboxv1.EnrollResponse{NodeId: nodeID, Certificate: cert, CaCertificate: c.CA.Cert.Raw}, nil
 }
 
+// validateAdvertiseURL checks a node's advertise_url (enrollment and Hello
+// use the same rules): https://host[:port], no credentials, path, query or
+// fragment. It returns the trimmed URL and its host.
+func validateAdvertiseURL(raw string) (adv, host string, err error) {
+	adv = strings.TrimSpace(raw)
+	u, perr := url.Parse(adv)
+	if perr != nil || len(adv) > 300 || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return "", "", status.Error(codes.InvalidArgument, "advertise_url must be https://host:port")
+	}
+	host, herr := pki.HostFromURL(adv)
+	if herr != nil {
+		return "", "", status.Error(codes.InvalidArgument, "advertise_url: invalid host")
+	}
+	return adv, host, nil
+}
+
+// sameAdvertiseURL compares two advertise URLs ignoring a trailing slash and
+// the case of scheme and host.
+func sameAdvertiseURL(a, b string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "/")) }
+	return norm(a) == norm(b)
+}
+
+// rejectAdvertiseChange logs (and audits once per distinct value) a Hello
+// that tried to change the enrolled advertise_url.
+func (c *Core) rejectAdvertiseChange(ctx context.Context, nodeID, enrolled, got string) {
+	c.Log.Warn("node tried to change its advertise_url; re-enrollment required", "node", nodeID, "enrolled", enrolled, "hello", got)
+	c.advMu.Lock()
+	seen := c.advRejected[nodeID] == got
+	c.advRejected[nodeID] = got
+	c.advMu.Unlock()
+	if !seen {
+		c.Audit(ctx, Actor{}, "node.advertise_url_rejected", "node", nodeID, map[string]any{"enrolled": enrolled, "hello": trimLen(got, 300)})
+	}
+}
+
 // AuthenticateNode checks a presented node certificate against the stored
 // serial (revocation). Errors are gRPC status errors.
 func (c *Core) AuthenticateNode(ctx context.Context, id pki.NodeIdentity) error {
@@ -173,8 +206,38 @@ func (c *Core) AuthenticateNode(ctx context.Context, id pki.NodeIdentity) error 
 // ---------------------------------------------------------------- control stream
 
 func limitsFromProto(l *modelboxv1.Limits) store.Limits {
-	return store.Limits{MaxRAMBytes: l.GetMaxRamBytes(), MaxVRAMBytes: l.GetMaxVramBytes(), MaxDiskBytes: l.GetMaxDiskBytes(),
-		MaxLoadedModels: l.GetMaxLoadedModels(), NumParallel: l.GetNumParallel(), CPUThreads: l.GetCpuThreads()}
+	return store.Limits{MaxRAMBytes: clampBytes(l.GetMaxRamBytes()), MaxVRAMBytes: clampBytes(l.GetMaxVramBytes()), MaxDiskBytes: clampBytes(l.GetMaxDiskBytes()),
+		MaxLoadedModels: clampInt32(l.GetMaxLoadedModels(), 1024), NumParallel: clampInt32(l.GetNumParallel(), 1024), CPUThreads: clampInt32(l.GetCpuThreads(), maxCPUCores)}
+}
+
+// Bounds for values reported by nodes (L6): a node must not be able to store
+// unbounded data or values that overflow sums (VRAM, reservations).
+const (
+	// MaxGPUs is the number of GPUs stored per node.
+	MaxGPUs = 16
+	// MaxReportedBytes caps every byte count a node reports (1 PiB).
+	MaxReportedBytes = int64(1) << 50
+	maxCPUCores      = 4096
+	// MaxRevisionSkew is how far a node's Hello.last_revision may be ahead of
+	// the stored revision before it is treated as implausible.
+	MaxRevisionSkew = 1_000_000
+)
+
+func clampBytes(v int64) int64 { return min(max(v, 0), MaxReportedBytes) }
+
+func clampInt32(v, hi int32) int32 { return min(max(v, 0), hi) }
+
+func hardwareFromProto(hw *modelboxv1.Hardware) store.Hardware {
+	out := store.Hardware{CPUCores: clampInt32(hw.GetCpuCores(), maxCPUCores), RAMBytes: clampBytes(hw.GetRamBytes()),
+		DiskFreeBytes: clampBytes(hw.GetDiskFreeBytes()), DiskTotalBytes: clampBytes(hw.GetDiskTotalBytes()),
+		OS: trimLen(hw.GetOs(), 32), Arch: trimLen(hw.GetArch(), 32), GPUs: []store.GPU{}}
+	for _, g := range hw.GetGpus() {
+		if len(out.GPUs) >= MaxGPUs {
+			break
+		}
+		out.GPUs = append(out.GPUs, store.GPU{Vendor: trimLen(g.GetVendor(), 32), Name: trimLen(g.GetName(), 100), VRAMBytes: clampBytes(g.GetVramBytes())})
+	}
+	return out
 }
 
 func limitsToProto(l store.Limits) *modelboxv1.Limits {
@@ -222,8 +285,9 @@ func (c *Core) NodeConnected(ctx context.Context, nodeID string, h *modelboxv1.H
 	}
 	adv := strings.TrimSpace(h.GetAdvertiseUrl())
 	if adv != "" {
-		if u, err := url.Parse(adv); err != nil || u.Scheme != "https" || u.Host == "" {
-			return status.Error(codes.InvalidArgument, "advertise_url must be an https URL")
+		var err error
+		if adv, _, err = validateAdvertiseURL(adv); err != nil {
+			return err
 		}
 	}
 	lock := c.nodeLock(nodeID)
@@ -235,20 +299,19 @@ func (c *Core) NodeConnected(ctx context.Context, nodeID string, h *modelboxv1.H
 	if err != nil {
 		return status.Error(codes.PermissionDenied, "unknown node")
 	}
-	hw := h.GetHardware()
-	n.Hardware = store.Hardware{CPUCores: hw.GetCpuCores(), RAMBytes: hw.GetRamBytes(), DiskFreeBytes: hw.GetDiskFreeBytes(),
-		DiskTotalBytes: hw.GetDiskTotalBytes(), OS: trimLen(hw.GetOs(), 32), Arch: trimLen(hw.GetArch(), 32), GPUs: []store.GPU{}}
-	for _, g := range hw.GetGpus() {
-		n.Hardware.GPUs = append(n.Hardware.GPUs, store.GPU{Vendor: trimLen(g.GetVendor(), 32), Name: trimLen(g.GetName(), 100), VRAMBytes: g.GetVramBytes()})
+	if adv != "" && !sameAdvertiseURL(adv, n.AdvertiseURL) {
+		// The inference address is fixed at enrollment: a node (or a stolen
+		// node certificate) must not redirect the dashboard's inference
+		// traffic or obtain renewed certificates for other names. Changing
+		// it requires re-enrollment with a token bound to this node.
+		c.rejectAdvertiseChange(ctx, nodeID, n.AdvertiseURL, adv)
+		return status.Errorf(codes.FailedPrecondition, "advertise_url %q differs from the enrolled %q; re-enroll this node with an enrollment token bound to its node_id to change it", adv, n.AdvertiseURL)
 	}
+	n.Hardware = hardwareFromProto(h.GetHardware())
 	n.Drivers = driversFromProto(h.GetDrivers())
 	n.Ceilings = limitsFromProto(h.GetCeilings())
 	if hn := trimLen(h.GetHostname(), 100); hn != "" {
 		n.Hostname = hn
-	}
-	if adv != "" && adv != n.AdvertiseURL {
-		n.AdvertiseURL = adv
-		defer c.nodeChanged(nodeID)
 	}
 	n.AgentVersion = trimLen(h.GetAgentVersion(), 64)
 	if err := q.UpdateNodeHello(ctx, n); err != nil {
@@ -280,11 +343,16 @@ func (c *Core) NodeConnected(ctx context.Context, nodeID string, h *modelboxv1.H
 		desired = append(desired, c.deploymentProto(d, n))
 	}
 	rev := n.Revision
-	if int64(h.GetLastRevision()) > rev {
-		// The agent has seen a newer revision than we know (e.g. DB restored):
-		// move ahead so our messages are not ignored.
-		for int64(h.GetLastRevision()) >= rev {
-			if rev, err = q.BumpNodeRevision(ctx, nodeID); err != nil {
+	if lr := h.GetLastRevision(); lr > uint64(max(rev, 0)) {
+		if lr > math.MaxInt64 || lr-uint64(max(rev, 0)) > MaxRevisionSkew {
+			// Absurd value (a buggy or malicious agent): do not follow it. The
+			// Welcome below is authoritative, the agent resets its revision.
+			c.Log.Warn("ignoring implausible last_revision from node", "node", nodeID, "last_revision", lr, "revision", rev)
+		} else {
+			// The agent has seen a newer revision than we know (e.g. DB
+			// restored): move ahead in one statement so our messages are not
+			// ignored.
+			if rev, err = q.AdvanceNodeRevision(ctx, nodeID, int64(lr)); err != nil {
 				return err
 			}
 		}
@@ -382,14 +450,14 @@ func (c *Core) DeploymentStatus(ctx context.Context, nodeID string, st *modelbox
 // Heartbeat stores a heartbeat.
 func (c *Core) Heartbeat(ctx context.Context, nodeID string, hb *modelboxv1.Heartbeat) {
 	now := c.now().UTC()
-	u := store.NodeUsage{RAMUsedBytes: hb.GetRamUsedBytes(), VRAMUsedBytes: hb.GetVramUsedBytes(), DiskUsedBytes: hb.GetDiskUsedBytes(),
-		DiskFreeBytes: hb.GetDiskFreeBytes(), UpdatedAt: &now}
+	u := store.NodeUsage{RAMUsedBytes: clampBytes(hb.GetRamUsedBytes()), VRAMUsedBytes: clampBytes(hb.GetVramUsedBytes()),
+		DiskUsedBytes: clampBytes(hb.GetDiskUsedBytes()), DiskFreeBytes: clampBytes(hb.GetDiskFreeBytes()), UpdatedAt: &now}
 	loaded := []store.LoadedModel{}
 	for _, m := range hb.GetLoadedModels() {
 		if len(loaded) >= 64 {
 			break
 		}
-		lm := store.LoadedModel{Driver: trimLen(m.GetDriver(), 32), Model: trimLen(m.GetModel(), 200), SizeBytes: m.GetSizeBytes(), VRAMBytes: m.GetVramBytes()}
+		lm := store.LoadedModel{Driver: trimLen(m.GetDriver(), 32), Model: trimLen(m.GetModel(), 200), SizeBytes: clampBytes(m.GetSizeBytes()), VRAMBytes: clampBytes(m.GetVramBytes())}
 		if m.GetExpiresAt() != nil {
 			t := m.GetExpiresAt().AsTime()
 			lm.ExpiresAt = &t
@@ -415,6 +483,17 @@ func (c *Core) Renew(ctx context.Context, nodeID string, csr []byte) *modelboxv1
 	n, err := c.Store.Q().GetNode(ctx, nodeID)
 	if err != nil || n.Revoked() {
 		return &modelboxv1.RenewResponse{Error: "node revoked"}
+	}
+	now := c.now()
+	// Renewal is only for certificates close to expiry, and at most once per
+	// RenewInterval: a stolen node certificate must not be usable to mint
+	// fresh certificates (and lock out the legitimate node) at will.
+	if n.CertNotAfter != nil && n.CertNotAfter.Sub(now) > pki.NodeRenewBefore+24*time.Hour {
+		c.Log.Warn("renewal refused: certificate not due", "node", nodeID, "not_after", n.CertNotAfter)
+		return &modelboxv1.RenewResponse{Error: "certificate is not due for renewal yet"}
+	}
+	if n.RenewedAt != nil && now.Sub(*n.RenewedAt) < RenewInterval {
+		return &modelboxv1.RenewResponse{Error: "certificate was renewed recently; try again later"}
 	}
 	host, err := pki.HostFromURL(n.AdvertiseURL)
 	if err != nil {

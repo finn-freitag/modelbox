@@ -134,9 +134,7 @@ func (q *Q) DeleteNodeDeployments(ctx context.Context, nodeID string) error {
 // UpdateDeploymentStatus stores a status reported by the node. It returns
 // false if the deployment does not exist (or belongs to another node).
 func (q *Q) UpdateDeploymentStatus(ctx context.Context, nodeID, id, phase string, progress, total int64, msg string, rev int64) (bool, error) {
-	if len(msg) > 2000 {
-		msg = msg[:2000]
-	}
+	msg = TruncateUTF8(msg, 2000)
 	tag, err := q.q.Exec(ctx, `UPDATE deployments SET phase = CASE WHEN deleting THEN 'removing' ELSE $3 END, progress_bytes = $4, total_bytes = $5,
 		status_message = $6, status_revision = $7, status_updated_at = now() WHERE id = $1 AND node_id = $2`,
 		id, nodeID, phase, progress, total, msg, rev)

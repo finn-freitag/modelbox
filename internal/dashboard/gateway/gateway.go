@@ -153,9 +153,7 @@ func nodeErr(resp *http.Response) error {
 	}
 	_ = json.Unmarshal(b, &body)
 	msg := strings.TrimSpace(body.Error)
-	if len(msg) > 500 {
-		msg = msg[:500]
-	}
+	msg = store.TruncateUTF8(msg, 500)
 	switch {
 	case resp.StatusCode == http.StatusRequestEntityTooLarge:
 		return apierr.New(apierr.PayloadTooLarge, "request too large for the node")

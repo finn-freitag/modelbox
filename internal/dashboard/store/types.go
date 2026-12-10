@@ -3,7 +3,9 @@ package store
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/finn-freitag/modelbox/internal/catalog"
 	"github.com/finn-freitag/modelbox/internal/catalog/options"
@@ -250,6 +252,22 @@ type Settings struct {
 // DefaultSettings are used until an admin saves settings.
 func DefaultSettings() Settings {
 	return Settings{AllowCustomModels: true, AllowURLFetch: false, MaxBinaryInputBytes: 20 << 20}
+}
+
+// TruncateUTF8 returns s (made valid UTF-8) cut to at most n bytes at a rune
+// boundary. PostgreSQL rejects invalid UTF-8, so strings from untrusted
+// sources (nodes, backends) must never be cut in the middle of a character.
+func TruncateUTF8(s string, n int) string {
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "\uFFFD")
+	}
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // NewID returns a random (version 4) UUID in canonical lowercase form.

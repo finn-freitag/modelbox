@@ -113,6 +113,13 @@ func (q *Q) UpdateNodeSettings(ctx context.Context, id, name string, l Limits) e
 	return notFoundIfZero(q.q.Exec(ctx, `UPDATE nodes SET name = $2, limits = $3 WHERE id = $1`, id, name, l))
 }
 
+// AdvanceNodeRevision sets the node revision to max(revision, atLeast)+1
+// in one statement and returns it.
+func (q *Q) AdvanceNodeRevision(ctx context.Context, id string, atLeast int64) (int64, error) {
+	var rev int64
+	return rev, mapErr(q.q.QueryRow(ctx, `UPDATE nodes SET revision = GREATEST(revision, $2) + 1 WHERE id = $1 RETURNING revision`, id, atLeast).Scan(&rev))
+}
+
 // BumpNodeRevision increments and returns the node revision. Inside a
 // transaction the row lock serializes concurrent changes per node.
 func (q *Q) BumpNodeRevision(ctx context.Context, id string) (int64, error) {
