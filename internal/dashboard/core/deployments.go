@@ -626,7 +626,17 @@ func loadParams(driver string, v options.Values) *modelboxv1.LoadParams {
 
 func (c *Core) publishDeployment(d *store.Deployment) {
 	ref := DeploymentRef(d)
-	c.Events.Publish(events.Event{Type: "deployment", Data: c.DeploymentView(d, nil),
+	base := c.DeploymentView(d, nil)
+	c.Events.Publish(events.Event{Type: "deployment", Data: base,
+		// The UI replaces its cached deployment with the event payload, so the
+		// payload must carry the subscriber's can_edit like the REST responses
+		// do (without it the edit/delete actions vanished after every update).
+		For: func(p *authz.Principal) any {
+			v := base
+			e := p.CanEditDeployment(ref)
+			v.CanEdit = &e
+			return v
+		},
 		Visible: func(p *authz.Principal) bool { return p.CanSeeDeployment(ref) }})
 }
 

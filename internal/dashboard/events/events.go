@@ -16,6 +16,17 @@ type Event struct {
 	Data any
 	// Visible decides per subscriber; nil = everyone.
 	Visible func(p *authz.Principal) bool
+	// For, if set, builds the subscriber-specific payload (e.g. can_edit of
+	// a deployment) instead of Data.
+	For func(p *authz.Principal) any
+}
+
+// Payload returns what subscriber p receives for e.
+func (e Event) Payload(p *authz.Principal) any {
+	if e.For != nil {
+		return e.For(p)
+	}
+	return e.Data
 }
 
 // Broker fans events out to subscribers.

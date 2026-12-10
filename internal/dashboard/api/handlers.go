@@ -840,7 +840,7 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, ac core.Actor) erro
 			if !ok {
 				return nil
 			}
-			if write(e.Type, e.Data) != nil {
+			if write(e.Type, e.Payload(ac.P)) != nil {
 				return nil
 			}
 		}
