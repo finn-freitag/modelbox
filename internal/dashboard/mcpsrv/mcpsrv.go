@@ -98,8 +98,22 @@ func (s *Server) Handler() http.Handler {
 		PropagateRequestCancellation: true,
 		DisableLocalhostProtection:   true, // Origin is validated below; Host may legitimately be localhost behind a proxy
 	})
+	// /mcp/{slug} for a model the key cannot use: answer like the other APIs
+	// (404 not_found etc.) instead of the SDK's generic 400 when serverFor
+	// returns no server.
+	checked := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if slug := r.PathValue("slug"); slug != "" {
+			if pi, ok := principalFrom(r); ok {
+				if _, err := s.Core.ResolveModel(r.Context(), pi.p, authz.SurfaceMCP, slug); err != nil {
+					httpx.WriteError(w, r, s.Log, err)
+					return
+				}
+			}
+		}
+		h.ServeHTTP(w, r)
+	})
 	protected := auth.RequireBearerToken(s.verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true,
-		Scopes: []string{string(authz.ScopeMCP)}})(h)
+		Scopes: []string{string(authz.ScopeMCP)}})(checked)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Get("Origin"); o != "" && !strings.EqualFold(o, s.Origin) {
 			httpx.WriteError(w, r, s.Log, apierr.New(apierr.Forbidden, "origin not allowed"))
@@ -150,7 +164,7 @@ func (s *Server) serverFor(r *http.Request) *mcp.Server {
 	if slug != "" {
 		m, err := s.Core.ResolveModel(ctx, pi.p, authz.SurfaceMCP, slug)
 		if err != nil {
-			return nil // 400 from the SDK; slug not usable
+			return nil // not reached: Handler answers inaccessible slugs first
 		}
 		for _, tool := range m.D.Template.EffectiveMCPTools() {
 			s.addTool(srv, pi, tool, []core.Model{m}, false)

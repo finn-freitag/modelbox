@@ -42,6 +42,19 @@ func TestMCP(t *testing.T) {
 	_, body, _ := admin.do("POST", "/api/v1/api-keys", map[string]any{"name": "mcp", "scopes": []string{"mcp"}, "all_models": true})
 	key := body["secret"].(string)
 
+	// Unknown / inaccessible model: 404 like the other APIs, not the SDK's 400.
+	nreq, _ := http.NewRequest("POST", e.http.URL+"/mcp/no-such-model", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	nreq.Header.Set("Content-Type", "application/json")
+	nreq.Header.Set("Accept", "application/json, text/event-stream")
+	nresp, err := (&http.Client{Transport: authRT{key}}).Do(nreq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nresp.Body.Close()
+	if nresp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown slug: status %d", nresp.StatusCode)
+	}
+
 	for _, ep := range []string{"/mcp", "/mcp/" + d.Slug} {
 		client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 		sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: e.http.URL + ep, HTTPClient: &http.Client{Transport: authRT{key}},
