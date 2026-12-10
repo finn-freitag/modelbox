@@ -76,6 +76,7 @@ services:
   node:
     image: ghcr.io/finn-freitag/modelbox-node:${MODELBOX_VERSION:-latest}
     build: { context: ., dockerfile: Dockerfile.node }
+    hostname: local-node   # shown as the node name (default would be the container id)
     restart: unless-stopped
     depends_on:
       dashboard:
