@@ -570,6 +570,9 @@ func (d *Driver) warm(ctx context.Context, dep *drivers.Deployment) error {
 	ref := dep.GetModelRef().GetOllama()
 	req := map[string]any{"model": ref.GetName()}
 	lp := dep.GetLoadParams()
+	if lp == nil {
+		lp = &modelboxv1.LoadParams{}
+	}
 	opts := map[string]any{}
 	if lp.NumCtx != nil {
 		opts["num_ctx"] = lp.GetNumCtx()

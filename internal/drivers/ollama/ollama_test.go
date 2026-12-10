@@ -309,3 +309,14 @@ func TestValidateRequestBody(t *testing.T) {
 		t.Errorf("want ErrModelMismatch, got %v", err)
 	}
 }
+
+func TestWarmUpWithoutLoadParams(t *testing.T) {
+	f := &fakeOllama{models: map[string]string{}, pullTo: digestA}
+	srv := httptest.NewServer(f.handler(t))
+	defer srv.Close()
+	d, _ := NewWithConfig(drivers.Env{}, Config{URL: srv.URL, WarmUp: true})
+	// /api/generate is unknown to the fake (404): warm-up errors are only logged.
+	if err := d.Ensure(context.Background(), dep("smollm2:135m", digestA), nil); err != nil {
+		t.Fatal(err)
+	}
+}
