@@ -1,0 +1,2519 @@
+openapi: 3.1.0
+info:
+  title: modelbox dashboard API
+  version: "1"
+  summary: Management API, native per-model inference API, OpenAI-compatible API and MCP endpoints of the modelbox dashboard.
+  description: |
+    The modelbox dashboard exposes four HTTP surfaces on one port (default `:8080`, normally behind a TLS reverse proxy):
+
+    | Prefix | Purpose | Authentication |
+    |---|---|---|
+    | `/api/v1/...` (except `/api/v1/models`) | management API used by the web UI and automation | session cookie (+ CSRF header) **or** API key with scope `manage` (owner role installer or admin) |
+    | `/api/v1/models/...` | native per-model inference API | API key with scope `inference` **or** session cookie (+ CSRF header) |
+    | `/v1/...` | OpenAI-compatible inference API | API key with scope `inference` |
+    | `/mcp`, `/mcp/{slug}` | Model Context Protocol (Streamable HTTP) | API key with scope `mcp` |
+
+    ## Authentication
+
+    * **Session cookie** `mbx_session` is set by `POST /api/v1/auth/login` (HttpOnly, SameSite=Lax, Secure unless
+      the dashboard runs in http dev mode). Every cookie-authenticated request with an unsafe method (POST, PUT,
+      PATCH, DELETE) must send the header `X-Modelbox-CSRF: 1` **and** an `Origin` (or `Referer`) matching the
+      configured public URL; otherwise `403 csrf`.
+    * **API keys** look like `mbx_<43 base62 chars>` and are sent as `Authorization: Bearer mbx_...` or
+      `x-api-key: mbx_...`. Never in URLs. A key has scopes (`inference`, `mcp`, `manage`) and a model scope
+      (`all_models` or a list of deployment ids). The effective model access of a key is evaluated on every request
+      as *key model scope ∩ models the owner can currently use*, so revoking a grant or downgrading a role takes
+      effect immediately.
+
+    ## Roles
+
+    `user` < `installer` < `admin`.
+    * **user**: use granted models (per-user grant, deployments marked `available_to_all`), manage own API keys,
+      view own usage.
+    * **installer**: additionally browse the catalog, create deployments (catalog or custom models), edit/delete
+      deployments they created, see nodes (read-only).
+    * **admin**: everything: users, nodes and enrollment tokens, settings, audit log, all deployments, all keys
+      and usage.
+
+    ## Errors
+
+    Every error response of `/api/v1` and `/mcp` uses `{"error": "<message>", "code": "<stable code>"}` (see
+    `Error`). The `/v1` OpenAI-compatible API uses the OpenAI envelope
+    `{"error": {"message", "type", "param", "code"}}` (see `OpenAIError`). Internal errors are never detailed;
+    they are logged with the request id. Every response carries `X-Request-Id`.
+
+    Stable error codes: `unauthorized` (401), `forbidden` (403), `csrf` (403), `not_found` (404),
+    `method_not_allowed` (405), `validation` (400), `invalid_option` (400), `conflict` (409),
+    `payload_too_large` (413), `unsupported_media_type` (415), `rate_limited` (429, with `Retry-After`),
+    `no_capacity` (409), `unavailable` (503: deployment not ready or node offline), `upstream_error` (502),
+    `upstream_timeout` (504), `internal` (500).
+
+    ## Streaming
+
+    * Native API: `stream: true` returns `application/x-ndjson`, one JSON object per line. A failure after the
+      stream started is reported as a final line `{"error": "...", "code": "..."}`.
+    * OpenAI API: `stream: true` returns `text/event-stream` with `data: <chunk>` events terminated by
+      `data: [DONE]`; mid-stream errors are a final `data: {"error": {...}}` event. Keep-alive comments
+      (`: ping`) are sent every 15 s.
+    * Closing the connection cancels the upstream generation.
+  license:
+    name: MIT
+servers:
+  - url: /
+security:
+  - sessionCookie: []
+  - bearerKey: []
+  - apiKeyHeader: []
+tags:
+  - name: system
+  - name: auth
+  - name: users
+  - name: api-keys
+  - name: catalog
+  - name: deployments
+  - name: nodes
+  - name: enroll-tokens
+  - name: settings
+  - name: audit
+  - name: usage
+  - name: events
+  - name: models
+    description: Native per-model inference API.
+  - name: openai
+    description: OpenAI-compatible inference API.
+  - name: mcp
+    description: Model Context Protocol endpoints.
+
+paths:
+  # -------------------------------------------------------------------------
+  # System
+  # -------------------------------------------------------------------------
+  /healthz:
+    get:
+      tags: [system]
+      operationId: healthz
+      summary: Liveness/readiness (database ping). No authentication.
+      security: []
+      responses:
+        "200":
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/info:
+    get:
+      tags: [system]
+      operationId: getInfo
+      summary: Public instance information (for the login page). No authentication.
+      security: []
+      responses:
+        "200":
+          description: Instance info.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Info" }
+
+  # -------------------------------------------------------------------------
+  # Auth
+  # -------------------------------------------------------------------------
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in with e-mail and password; sets the `mbx_session` cookie.
+      description: |
+        Rate limited per client IP and per account (`429 rate_limited` with `Retry-After`). Requires
+        `X-Modelbox-CSRF: 1` and a matching `Origin` like every other unsafe cookie request.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Logged in. `Set-Cookie` carries the session.
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+              description: "`mbx_session=...; HttpOnly; SameSite=Lax; Path=/; Secure`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Log out (deletes the session, clears the cookie).
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      responses:
+        "204": { description: Logged out. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: Current principal, its permissions and public settings.
+      responses:
+        "200":
+          description: Current user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/change-password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      summary: Change the own password. Session only (not with API keys). Other sessions of the user are revoked.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
+      responses:
+        "204": { description: Password changed. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  # -------------------------------------------------------------------------
+  # Users (admin)
+  # -------------------------------------------------------------------------
+  /api/v1/users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: List users (admin). Installers get a reduced list (id, email, name) for grant pickers.
+      responses:
+        "200":
+          description: Users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [users]
+      operationId: createUser
+      summary: Create a user (admin).
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserCreate" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      tags: [users]
+      operationId: getUser
+      summary: Get a user (admin).
+      responses:
+        "200":
+          description: User.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [users]
+      operationId: updateUser
+      summary: Update name, role, disabled flag or reset the password (admin).
+      description: |
+        The last enabled admin cannot be demoted or disabled (`409 conflict`). Disabling a user or resetting the
+        password revokes all their sessions; role changes take effect immediately for sessions and API keys.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserUpdate" }
+      responses:
+        "200":
+          description: Updated user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [users]
+      operationId: deleteUser
+      summary: Delete a user (admin). Their API keys and sessions are deleted; deployments they created remain.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  # -------------------------------------------------------------------------
+  # API keys
+  # -------------------------------------------------------------------------
+  /api/v1/api-keys:
+    get:
+      tags: [api-keys]
+      operationId: listApiKeys
+      summary: List own API keys; admins may pass `all=true` to list every key.
+      parameters:
+        - name: all
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Keys (never the secret).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_keys]
+                properties:
+                  api_keys:
+                    type: array
+                    items: { $ref: "#/components/schemas/ApiKey" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [api-keys]
+      operationId: createApiKey
+      summary: Create an API key for the current user. The secret is returned exactly once.
+      description: |
+        Scope `manage` requires role installer or admin. `deployment_ids` must reference deployments the user can
+        currently use. API keys cannot create API keys (session only).
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApiKeyCreate" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKeyCreated" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/api-keys/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    delete:
+      tags: [api-keys]
+      operationId: deleteApiKey
+      summary: Revoke (delete) an API key. Own keys, or any key for admins.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  # -------------------------------------------------------------------------
+  # Catalog
+  # -------------------------------------------------------------------------
+  /api/v1/catalog:
+    get:
+      tags: [catalog]
+      operationId: getCatalog
+      summary: The merged model catalog (embedded baseline + configured sources). Installer or admin.
+      responses:
+        "200":
+          description: Catalog.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/catalog/reload:
+    post:
+      tags: [catalog]
+      operationId: reloadCatalog
+      summary: Re-fetch all `MODELBOX_CATALOG_URLS` sources (admin). Failing sources keep their last good copy.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      responses:
+        "200":
+          description: Catalog after reload (check `sources[].last_error`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/catalog/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Template id.
+        schema: { type: string, pattern: "^[a-z0-9][a-z0-9.-]{1,62}$" }
+    get:
+      tags: [catalog]
+      operationId: getTemplate
+      summary: One catalog template, including its option JSON Schema. Installer or admin.
+      responses:
+        "200":
+          description: Template.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Template"
+                  - type: object
+                    required: [options_schema]
+                    properties:
+                      options_schema:
+                        $ref: "#/components/schemas/OptionsSchema"
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  # -------------------------------------------------------------------------
+  # Deployments
+  # -------------------------------------------------------------------------
+  /api/v1/deployments:
+    get:
+      tags: [deployments]
+      operationId: listDeployments
+      summary: List deployments. Installers and admins see all; users see the deployments they can use.
+      responses:
+        "200":
+          description: Deployments.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deployments]
+                properties:
+                  deployments:
+                    type: array
+                    items: { $ref: "#/components/schemas/Deployment" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [deployments]
+      operationId: createDeployment
+      summary: Deploy a catalog template or a custom model (installer or admin).
+      description: |
+        Exactly one of `template_id` and `custom` must be set. Custom models require the setting
+        `allow_custom_models`. Without `node_id` the scheduler picks the node; if no node fits, `409 no_capacity`
+        with the human-readable reasons of every node in `details.reasons`.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeploymentCreate" }
+      responses:
+        "201":
+          description: Created; the model is being pulled (watch `GET /api/v1/events`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Deployment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/deployments/plan:
+    post:
+      tags: [deployments]
+      operationId: planDeployment
+      summary: Dry-run placement for a deployment request (installer or admin). Nothing is created.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeploymentCreate" }
+      responses:
+        "200":
+          description: Placement candidates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlanResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/deployments/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      tags: [deployments]
+      operationId: getDeployment
+      summary: Get one deployment (same visibility as the list).
+      responses:
+        "200":
+          description: Deployment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Deployment" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [deployments]
+      operationId: updateDeployment
+      summary: Update slug, name, defaults, limits, visibility or grants (creator installer or admin).
+      description: |
+        Only present fields change. `defaults` and `limits` replace the previous objects entirely and are validated
+        strictly against the driver option schema and the template limits. Changing load-time defaults
+        (num_ctx, num_gpu, ...) pushes a new revision to the node.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeploymentUpdate" }
+      responses:
+        "200":
+          description: Updated deployment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Deployment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [deployments]
+      operationId: deleteDeployment
+      summary: Undeploy (creator installer or admin). The row disappears when the node reports the removal.
+      description: |
+        Returns `202` with phase `removing`. If the node is offline the removal is delivered on reconnect
+        (Welcome no longer lists it). Pass `force=true` (admin) to drop the row immediately.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+        - name: force
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "202":
+          description: Removal in progress.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Deployment" }
+        "204": { description: Removed immediately (force). }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  # -------------------------------------------------------------------------
+  # Nodes
+  # -------------------------------------------------------------------------
+  /api/v1/nodes:
+    get:
+      tags: [nodes]
+      operationId: listNodes
+      summary: List nodes (installer read-only, admin).
+      responses:
+        "200":
+          description: Nodes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nodes]
+                properties:
+                  nodes:
+                    type: array
+                    items: { $ref: "#/components/schemas/Node" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/nodes/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      tags: [nodes]
+      operationId: getNode
+      summary: Get one node (installer read-only, admin).
+      responses:
+        "200":
+          description: Node.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [nodes]
+      operationId: updateNode
+      summary: Rename a node or set its effective limits (admin).
+      description: |
+        Limits must not exceed the node's ceilings (from node.yaml) nor its detected hardware; `0` means unset.
+        Changes are pushed to a connected node via SetLimits.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NodeUpdate" }
+      responses:
+        "200":
+          description: Updated node.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [nodes]
+      operationId: deleteNode
+      summary: Delete a node (admin). Its certificate is revoked and it is disconnected.
+      description: Fails with `409 conflict` while deployments exist on the node unless `force=true` (deletes their rows).
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+        - name: force
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/nodes/{id}/revoke:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [nodes]
+      operationId: revokeNode
+      summary: Revoke the node certificate and disconnect immediately (admin).
+      description: |
+        The node keeps its deployments in the database but cannot connect or serve inference until it is
+        re-enrolled with an enrollment token created with `node_id` set to this node.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      responses:
+        "200":
+          description: Revoked node.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  # -------------------------------------------------------------------------
+  # Enrollment tokens
+  # -------------------------------------------------------------------------
+  /api/v1/enroll-tokens:
+    get:
+      tags: [enroll-tokens]
+      operationId: listEnrollTokens
+      summary: List enrollment tokens (admin). Secrets are never returned.
+      responses:
+        "200":
+          description: Tokens.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enroll_tokens]
+                properties:
+                  enroll_tokens:
+                    type: array
+                    items: { $ref: "#/components/schemas/EnrollToken" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [enroll-tokens]
+      operationId: createEnrollToken
+      summary: Create a single-use enrollment token (admin). The token string is returned exactly once.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EnrollTokenCreate" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnrollTokenCreated" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/enroll-tokens/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    delete:
+      tags: [enroll-tokens]
+      operationId: deleteEnrollToken
+      summary: Delete an (unused) enrollment token (admin).
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  # -------------------------------------------------------------------------
+  # Settings, audit, usage, events
+  # -------------------------------------------------------------------------
+  /api/v1/settings:
+    get:
+      tags: [settings]
+      operationId: getSettings
+      summary: Global settings (readable by every authenticated user; contains no secrets).
+      responses:
+        "200":
+          description: Settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "401": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [settings]
+      operationId: updateSettings
+      summary: Replace the global settings (admin).
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "200":
+          description: New settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: Audit log, newest first, keyset-paginated (admin).
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: before
+          in: query
+          description: Return entries with an id lower than this (use `next_before` of the previous page).
+          schema: { type: integer, format: int64 }
+        - name: action
+          in: query
+          description: Filter by action prefix, e.g. `deployment.` or `auth.login`.
+          schema: { type: string, maxLength: 64 }
+        - name: actor_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Audit page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditPage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/usage:
+    get:
+      tags: [usage]
+      operationId: getUsage
+      summary: Aggregated inference usage. Own usage; admins may pass `all=true` or `user_id`.
+      parameters:
+        - name: from
+          in: query
+          description: Start (inclusive), RFC 3339. Default 7 days ago.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: End (exclusive), RFC 3339. Default now.
+          schema: { type: string, format: date-time }
+        - name: group_by
+          in: query
+          schema: { type: string, enum: [hour, day, total], default: day }
+        - name: deployment_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: api_key_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: user_id
+          in: query
+          description: Admin only.
+          schema: { type: string, format: uuid }
+        - name: all
+          in: query
+          description: Admin only; usage of all users.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Usage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/events:
+    get:
+      tags: [events]
+      operationId: events
+      summary: Server-sent events with live deployment and node state.
+      description: |
+        `text/event-stream`. Each event has an `event:` name and a JSON `data:` line:
+
+        | event | data | who receives it |
+        |---|---|---|
+        | `hello` | `{}` (sent once after connect) | everyone |
+        | `deployment` | `Deployment` (full object, also for progress updates, throttled to ~2/s per deployment) | users who can see the deployment |
+        | `deployment.deleted` | `{"id": "<uuid>"}` | users who could see it |
+        | `node` | `Node` | installers, admins |
+        | `node.deleted` | `{"id": "<uuid>"}` | installers, admins |
+        | `catalog` | `{"generated_at": "..."}` after a reload | installers, admins |
+
+        A comment line `: ping` is sent every 15 s. Clients should refetch lists after reconnecting.
+      responses:
+        "200":
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              examples:
+                deployment:
+                  value: |
+                    event: deployment
+                    data: {"id":"7d1c...","slug":"gemma4-e4b","status":{"phase":"pulling","progress_bytes":1048576,"total_bytes":6583656264}}
+        "401": { $ref: "#/components/responses/Error" }
+
+  # -------------------------------------------------------------------------
+  # Native per-model API
+  # -------------------------------------------------------------------------
+  /api/v1/models:
+    get:
+      tags: [models]
+      operationId: listModels
+      summary: Models (deployments) the caller can use for inference.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Models.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [models]
+                properties:
+                  models:
+                    type: array
+                    items: { $ref: "#/components/schemas/ModelInfo" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    get:
+      tags: [models]
+      operationId: getModel
+      summary: Model info, capabilities, defaults, limits and the option schema.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Model.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ModelInfo"
+                  - type: object
+                    required: [options_schema]
+                    properties:
+                      options_schema: { $ref: "#/components/schemas/OptionsSchema" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/schema:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    get:
+      tags: [models]
+      operationId: getModelSchema
+      summary: JSON Schema (draft 2020-12) of the `options` object this model accepts, with defaults and effective bounds.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Option schema.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OptionsSchema" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/chat:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelChat
+      summary: Chat completion (capability `chat`). Images require `vision`, tools require `tools`.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeChatRequest" }
+      responses:
+        "200":
+          description: Completion, or an NDJSON stream of `NativeChatChunk` when `stream` is true.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NativeChatResponse" }
+            application/x-ndjson:
+              schema: { $ref: "#/components/schemas/NativeChatChunk" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/generate:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelGenerate
+      summary: Raw prompt completion (capability `completion` or `chat`).
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeGenerateRequest" }
+      responses:
+        "200":
+          description: Completion, or an NDJSON stream of `NativeGenerateChunk` when `stream` is true.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NativeGenerateResponse" }
+            application/x-ndjson:
+              schema: { $ref: "#/components/schemas/NativeGenerateChunk" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/embed:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelEmbed
+      summary: Embeddings (capability `embeddings`).
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeEmbedRequest" }
+      responses:
+        "200":
+          description: Embeddings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NativeEmbedResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/ocr:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelOCR
+      summary: Text/Markdown from an image (capability `ocr`, or `vision`).
+      description: |
+        Send either `multipart/form-data` (field `file` with a PNG/JPEG/WebP/GIF image; optional `prompt`,
+        optional `options` as a JSON string) or JSON with the image as base64 / data URL. The prompt is sent as the
+        **user message text** accompanying the image (OCR models such as GLM-OCR use a raw prompt template that does
+        not render system messages). For templates with a fixed `system_prompt` that prompt is used and a custom
+        `prompt` is rejected; for general vision models the default is
+        "Extract all text from this image. Return it as Markdown, preserving structure (headings, lists, tables)."
+        PDF input is not supported in v1 (`415`): render pages to images client-side.
+        Maximum image size: setting `max_binary_input_bytes` (default 20 MiB).
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                prompt: { type: string, maxLength: 4096 }
+                options: { type: string, description: JSON object of options. }
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeOCRRequest" }
+      responses:
+        "200":
+          description: Recognized text.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NativeOCRResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/transcribe:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelTranscribe
+      summary: Speech-to-text (capability `stt`, whisper.cpp).
+      description: |
+        `multipart/form-data` with field `file` (any format ffmpeg understands: wav, mp3, m4a, ogg, flac, webm)
+        plus whisper options either as individual form fields (`language`, `translate`, `temperature`,
+        `response_format`, `beam_size`, `best_of`, `prompt`, ...) or as one `options` JSON field. The response
+        format follows `response_format`: `json` (default) / `verbose_json` → JSON, `text` → text/plain,
+        `srt` → application/x-subrip, `vtt` → text/vtt. Maximum upload: `MODELBOX_MAX_UPLOAD_BYTES`.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                options: { type: string, description: JSON object of whisper options. }
+              additionalProperties:
+                type: string
+                description: Individual whisper option, e.g. `language=de`.
+      responses:
+        "200":
+          description: Transcript.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TranscriptionResponse" }
+            text/plain:
+              schema: { type: string }
+            application/x-subrip:
+              schema: { type: string }
+            text/vtt:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  # -------------------------------------------------------------------------
+  # OpenAI-compatible API
+  # -------------------------------------------------------------------------
+  /v1/models:
+    get:
+      tags: [openai]
+      operationId: openaiListModels
+      summary: Deployments the API key can use (ready ones only), OpenAI format.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      responses:
+        "200":
+          description: Model list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIModelList" }
+        "401": { $ref: "#/components/responses/OpenAIError" }
+  /v1/models/{model}:
+    get:
+      tags: [openai]
+      operationId: openaiGetModel
+      summary: One model by slug.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      parameters:
+        - name: model
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIModel" }
+        "401": { $ref: "#/components/responses/OpenAIError" }
+        "404": { $ref: "#/components/responses/OpenAIError" }
+  /v1/chat/completions:
+    post:
+      tags: [openai]
+      operationId: openaiChatCompletions
+      summary: OpenAI chat completions, translated to ollama `/api/chat`.
+      description: |
+        Supported: `messages` (string or content parts `text` / `image_url` with **data URLs only**), `tools`,
+        `tool_choice` (`auto`/`none` only), `response_format` (`text`, `json_object`, `json_schema`),
+        `temperature`, `top_p`, `max_tokens` / `max_completion_tokens`, `stop`, `seed`, `presence_penalty`,
+        `frequency_penalty`, `reasoning_effort` (`low`/`medium`/`high` → think), `stream`,
+        `stream_options.include_usage`, `logprobs`, `top_logprobs`. Extensions: an `options` object with any
+        ollama option of the model schema (`num_ctx`, `top_k`, `min_p`, `repeat_penalty`, `keep_alive`, `think`, ...),
+        plus top-level `top_k`, `min_p`, `repeat_penalty`, `num_ctx`, `keep_alive` for SDK convenience.
+        Not supported: `n > 1`, `logit_bias`, remote image URLs.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenAIChatRequest" }
+      responses:
+        "200":
+          description: Completion, or SSE stream of `chat.completion.chunk` objects when `stream` is true.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIChatResponse" }
+            text/event-stream:
+              schema: { type: string, description: "`data: <OpenAIChatChunk JSON>` events, then `data: [DONE]`." }
+        "400": { $ref: "#/components/responses/OpenAIError" }
+        "401": { $ref: "#/components/responses/OpenAIError" }
+        "403": { $ref: "#/components/responses/OpenAIError" }
+        "404": { $ref: "#/components/responses/OpenAIError" }
+        "413": { $ref: "#/components/responses/OpenAIError" }
+        "429": { $ref: "#/components/responses/OpenAIError" }
+        "502": { $ref: "#/components/responses/OpenAIError" }
+        "503": { $ref: "#/components/responses/OpenAIError" }
+  /v1/completions:
+    post:
+      tags: [openai]
+      operationId: openaiCompletions
+      summary: OpenAI legacy completions, translated to ollama `/api/generate`.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenAICompletionRequest" }
+      responses:
+        "200":
+          description: Completion, or SSE stream of `text_completion` chunks.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAICompletionResponse" }
+            text/event-stream:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/OpenAIError" }
+        "401": { $ref: "#/components/responses/OpenAIError" }
+        "403": { $ref: "#/components/responses/OpenAIError" }
+        "404": { $ref: "#/components/responses/OpenAIError" }
+        "429": { $ref: "#/components/responses/OpenAIError" }
+        "502": { $ref: "#/components/responses/OpenAIError" }
+        "503": { $ref: "#/components/responses/OpenAIError" }
+  /v1/embeddings:
+    post:
+      tags: [openai]
+      operationId: openaiEmbeddings
+      summary: OpenAI embeddings, translated to ollama `/api/embed`.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenAIEmbeddingRequest" }
+      responses:
+        "200":
+          description: Embeddings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIEmbeddingResponse" }
+        "400": { $ref: "#/components/responses/OpenAIError" }
+        "401": { $ref: "#/components/responses/OpenAIError" }
+        "403": { $ref: "#/components/responses/OpenAIError" }
+        "404": { $ref: "#/components/responses/OpenAIError" }
+        "429": { $ref: "#/components/responses/OpenAIError" }
+        "502": { $ref: "#/components/responses/OpenAIError" }
+        "503": { $ref: "#/components/responses/OpenAIError" }
+  /v1/audio/transcriptions:
+    post:
+      tags: [openai]
+      operationId: openaiTranscriptions
+      summary: OpenAI audio transcription, forwarded to whisper.cpp `/inference`.
+      description: Streaming (`stream=true`) is not supported and rejected.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/OpenAITranscriptionRequest" }
+      responses:
+        "200":
+          description: Transcript (JSON or text depending on `response_format`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TranscriptionResponse" }
+            text/plain:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/OpenAIError" }
+        "401": { $ref: "#/components/responses/OpenAIError" }
+        "403": { $ref: "#/components/responses/OpenAIError" }
+        "404": { $ref: "#/components/responses/OpenAIError" }
+        "413": { $ref: "#/components/responses/OpenAIError" }
+        "429": { $ref: "#/components/responses/OpenAIError" }
+        "502": { $ref: "#/components/responses/OpenAIError" }
+        "503": { $ref: "#/components/responses/OpenAIError" }
+  /v1/audio/translations:
+    post:
+      tags: [openai]
+      operationId: openaiTranslations
+      summary: OpenAI audio translation to English (whisper `translate=true`).
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/OpenAITranscriptionRequest" }
+      responses:
+        "200":
+          description: English transcript.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TranscriptionResponse" }
+            text/plain:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/OpenAIError" }
+        "401": { $ref: "#/components/responses/OpenAIError" }
+        "403": { $ref: "#/components/responses/OpenAIError" }
+        "404": { $ref: "#/components/responses/OpenAIError" }
+        "413": { $ref: "#/components/responses/OpenAIError" }
+        "429": { $ref: "#/components/responses/OpenAIError" }
+        "502": { $ref: "#/components/responses/OpenAIError" }
+        "503": { $ref: "#/components/responses/OpenAIError" }
+
+  # -------------------------------------------------------------------------
+  # MCP
+  # -------------------------------------------------------------------------
+  /mcp:
+    post:
+      tags: [mcp]
+      operationId: mcpAggregate
+      summary: Aggregate MCP server (Streamable HTTP, JSON-RPC 2.0).
+      description: |
+        Served by the official MCP Go SDK; protocol versions 2026-07-28 (stateless) and 2025-11-25 / 2025-06-18 /
+        2025-03-26. Tools: `list_models` plus `chat`, `complete`, `embed`, `similarity`, `ocr`, `transcribe`, each
+        with a required `model` argument (slug) limited to the models the key can use and an `options` object.
+        Binary inputs (`image`, `audio`) are base64 strings capped by the setting `max_binary_input_bytes`
+        (default 20 MiB); a `url` input is only accepted when the admin setting `allow_url_fetch` is on.
+        Requests with an `Origin` header that does not match the public URL get `403`. Missing/invalid keys get
+        `401` with `WWW-Authenticate: Bearer`.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JSONRPCMessage" }
+      responses:
+        "200":
+          description: JSON-RPC response, or a per-request SSE stream (`text/event-stream`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JSONRPCMessage" }
+            text/event-stream:
+              schema: { type: string }
+        "202": { description: Notification accepted. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [mcp]
+      operationId: mcpAggregateGet
+      summary: Standalone SSE stream (older protocol versions) or 405, as decided by the SDK.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      responses:
+        "200": { description: SSE stream. }
+        "401": { $ref: "#/components/responses/Error" }
+        "405": { description: Not supported for the negotiated protocol. }
+    delete:
+      tags: [mcp]
+      operationId: mcpAggregateDelete
+      summary: Terminate a session (stateful protocol versions only).
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      responses:
+        "204": { description: Session terminated. }
+        "401": { $ref: "#/components/responses/Error" }
+        "405": { description: Not supported. }
+  /mcp/{slug}:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [mcp]
+      operationId: mcpModel
+      summary: Per-model MCP server; tools for that one model (no `model` argument).
+      description: |
+        Tools follow the template's `mcp_tools` (derived from capabilities): chat → `chat`, completion →
+        `complete`, embeddings → `embed` + `similarity`, ocr → `ocr`, stt → `transcribe`. Each tool's input schema
+        includes an `options` object with the model's adjustable options and bounds. `404` if the key cannot use
+        the model.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JSONRPCMessage" }
+      responses:
+        "200":
+          description: JSON-RPC response or SSE stream.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JSONRPCMessage" }
+            text/event-stream:
+              schema: { type: string }
+        "202": { description: Notification accepted. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [mcp]
+      operationId: mcpModelGet
+      summary: Standalone SSE stream (older protocol versions) or 405.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      responses:
+        "200": { description: SSE stream. }
+        "401": { $ref: "#/components/responses/Error" }
+        "405": { description: Not supported. }
+    delete:
+      tags: [mcp]
+      operationId: mcpModelDelete
+      summary: Terminate a session (stateful protocol versions only).
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      responses:
+        "204": { description: Session terminated. }
+        "401": { $ref: "#/components/responses/Error" }
+        "405": { description: Not supported. }
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: mbx_session
+      description: "Web session. Unsafe methods additionally require `X-Modelbox-CSRF: 1` and a same-origin `Origin`."
+    bearerKey:
+      type: http
+      scheme: bearer
+      bearerFormat: "mbx_<43 base62>"
+      description: API key.
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: API key (alternative header for SDK compatibility).
+
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Slug:
+      name: slug
+      in: path
+      required: true
+      description: Deployment slug.
+      schema: { type: string, pattern: "^[a-z0-9][a-z0-9.-]{1,62}$" }
+    CSRFHeader:
+      name: X-Modelbox-CSRF
+      in: header
+      required: false
+      description: Must be `1` for cookie-authenticated unsafe requests (not needed with API keys).
+      schema: { type: string, const: "1" }
+
+  responses:
+    Error:
+      description: Error.
+      headers:
+        X-Request-Id:
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Too many requests.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: Seconds to wait.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    OpenAIError:
+      description: Error (OpenAI envelope).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/OpenAIError" }
+
+  schemas:
+    # ---------------------------------------------------------------- common
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error: { type: string, description: Human-readable message. }
+        code:
+          type: string
+          enum: [unauthorized, forbidden, csrf, not_found, method_not_allowed, validation, invalid_option, conflict,
+                 payload_too_large, unsupported_media_type, rate_limited, no_capacity, unavailable, upstream_error,
+                 upstream_timeout, internal]
+        request_id: { type: string }
+        details:
+          type: object
+          description: |
+            Optional structured details. `invalid_option`: `{"option": "...", "allowed": [...]}`;
+            `no_capacity`: `{"reasons": ["node-a: not enough RAM (need 8G, free 2G)", ...]}`;
+            `validation`: `{"fields": {"<field>": "<problem>"}}`.
+          additionalProperties: true
+    OpenAIError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, type]
+          properties:
+            message: { type: string }
+            type: { type: string, examples: [invalid_request_error, authentication_error, permission_error, rate_limit_error, server_error] }
+            param: { type: [string, "null"] }
+            code: { type: [string, "null"], description: Same stable code as `Error.code`. }
+    Role:
+      type: string
+      enum: [user, installer, admin]
+    Info:
+      type: object
+      required: [name, version, public_url]
+      properties:
+        name: { type: string, const: modelbox }
+        version: { type: string }
+        public_url: { type: string }
+    Limits:
+      type: object
+      description: Resource budgets in bytes / counts; 0 = unset.
+      properties:
+        max_ram_bytes: { type: integer, format: int64, minimum: 0 }
+        max_vram_bytes: { type: integer, format: int64, minimum: 0 }
+        max_disk_bytes: { type: integer, format: int64, minimum: 0 }
+        max_loaded_models: { type: integer, minimum: 0 }
+        num_parallel: { type: integer, minimum: 0 }
+        cpu_threads: { type: integer, minimum: 0 }
+    Resources:
+      type: object
+      properties:
+        ram_bytes: { type: integer, format: int64 }
+        vram_bytes: { type: integer, format: int64 }
+        disk_bytes: { type: integer, format: int64 }
+    OptionValues:
+      type: object
+      description: 'Driver options (see the model''s `options_schema`), e.g. `{"num_ctx": 8192, "temperature": 0.2}`.'
+      additionalProperties: true
+    OptionLimits:
+      type: object
+      description: Bounds per option name.
+      additionalProperties:
+        type: object
+        properties:
+          min: { type: number }
+          max: { type: number }
+          fixed: { type: boolean, description: Callers may not change the default. }
+    OptionsSchema:
+      type: object
+      description: JSON Schema (draft 2020-12) of an `options` object; `additionalProperties` is false.
+      additionalProperties: true
+
+    # ---------------------------------------------------------------- auth / users
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, maxLength: 1024 }
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string, maxLength: 1024 }
+        new_password: { type: string, minLength: 12, maxLength: 1024 }
+    User:
+      type: object
+      required: [id, email, name, role, disabled, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        disabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        last_login_at: { type: [string, "null"], format: date-time }
+    UserCreate:
+      type: object
+      required: [email, password, role]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        name: { type: string, maxLength: 100 }
+        role: { $ref: "#/components/schemas/Role" }
+        password: { type: string, minLength: 12, maxLength: 1024 }
+    UserUpdate:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        role: { $ref: "#/components/schemas/Role" }
+        disabled: { type: boolean }
+        password: { type: string, minLength: 12, maxLength: 1024, description: Admin password reset. }
+    Permission:
+      type: string
+      description: UI hint; the server enforces authorization independently.
+      enum: [models.use, api_keys.manage_own, usage.read_own, catalog.read, deployments.create, deployments.manage_own,
+             deployments.manage_all, custom_models.create, nodes.read, nodes.manage, users.manage, api_keys.manage_all,
+             settings.manage, audit.read, usage.read_all, catalog.reload]
+    Me:
+      type: object
+      required: [user, permissions, settings, auth]
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+        settings: { $ref: "#/components/schemas/Settings" }
+        auth:
+          type: string
+          enum: [session, api_key]
+        api_key:
+          description: Present when authenticated by API key.
+          $ref: "#/components/schemas/ApiKey"
+
+    # ---------------------------------------------------------------- api keys
+    ApiKeyScope:
+      type: string
+      enum: [inference, mcp, manage]
+      description: "`inference`: /v1 and /api/v1/models; `mcp`: /mcp; `manage`: management API (installer/admin only)."
+    ApiKey:
+      type: object
+      required: [id, name, prefix, user_id, scopes, all_models, deployment_ids, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        prefix: { type: string, description: "First 8 characters of the secret after `mbx_`, for display.", examples: ["mbx_Ab3dE9fQ"] }
+        user_id: { type: string, format: uuid }
+        user_email: { type: string, description: Included for admins listing all keys. }
+        scopes:
+          type: array
+          items: { $ref: "#/components/schemas/ApiKeyScope" }
+        all_models: { type: boolean, description: Key may use every model the owner can use. }
+        deployment_ids:
+          type: array
+          items: { type: string, format: uuid }
+        expires_at: { type: [string, "null"], format: date-time }
+        rate_limit_per_minute: { type: [integer, "null"], minimum: 1, description: Requests per minute; null = default. }
+        last_used_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+    ApiKeyCreate:
+      type: object
+      required: [name, scopes]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/ApiKeyScope" }
+        all_models: { type: boolean, default: false }
+        deployment_ids:
+          type: array
+          maxItems: 1000
+          items: { type: string, format: uuid }
+        expires_at: { type: [string, "null"], format: date-time }
+        rate_limit_per_minute: { type: [integer, "null"], minimum: 1, maximum: 100000 }
+    ApiKeyCreated:
+      type: object
+      required: [api_key, secret]
+      properties:
+        api_key: { $ref: "#/components/schemas/ApiKey" }
+        secret: { type: string, description: "The full key `mbx_...`. Shown once." }
+
+    # ---------------------------------------------------------------- catalog
+    Capability:
+      type: string
+      enum: [chat, completion, vision, embeddings, ocr, stt, tools]
+    Driver:
+      type: string
+      enum: [ollama, whispercpp]
+    ModelRef:
+      type: object
+      description: "ollama: `name` (+ optional `digest`); whispercpp: `url`, `sha256`, `filename`."
+      properties:
+        name: { type: string, examples: ["gemma4:e4b", "hf.co/user/repo:Q4_K_M"] }
+        digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        url: { type: string, format: uri }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        filename: { type: string }
+    Requirements:
+      type: object
+      required: [ram_bytes, disk_bytes]
+      properties:
+        ram_bytes: { type: integer, format: int64 }
+        vram_bytes: { type: integer, format: int64 }
+        disk_bytes: { type: integer, format: int64 }
+        prefers_gpu: { type: boolean }
+    Template:
+      type: object
+      required: [id, name, license, capabilities, driver, model_ref, requirements]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        vendor: { type: string }
+        description: { type: string }
+        license: { type: string }
+        license_url: { type: string }
+        capabilities:
+          type: array
+          items: { $ref: "#/components/schemas/Capability" }
+        driver: { $ref: "#/components/schemas/Driver" }
+        model_ref: { $ref: "#/components/schemas/ModelRef" }
+        requirements: { $ref: "#/components/schemas/Requirements" }
+        defaults: { $ref: "#/components/schemas/OptionValues" }
+        limits: { $ref: "#/components/schemas/OptionLimits" }
+        tags:
+          type: array
+          items: { type: string }
+        mcp_tools:
+          type: array
+          items: { type: string, enum: [chat, complete, embed, similarity, ocr, transcribe] }
+        system_prompt: { type: string }
+    CatalogSource:
+      type: object
+      required: [url, ok]
+      properties:
+        url: { type: string, description: "`embedded` for the built-in catalog." }
+        ok: { type: boolean, description: The last fetch succeeded. }
+        template_count: { type: integer }
+        last_success_at: { type: [string, "null"], format: date-time }
+        last_attempt_at: { type: [string, "null"], format: date-time }
+        last_error: { type: string }
+    CatalogResponse:
+      type: object
+      required: [generated_at, templates, sources]
+      properties:
+        generated_at: { type: string, format: date-time }
+        templates:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Template"
+              - type: object
+                properties:
+                  source: { type: string, description: Source URL or `embedded`. }
+                  deployment_count: { type: integer, description: Number of deployments created from this template. }
+        sources:
+          type: array
+          items: { $ref: "#/components/schemas/CatalogSource" }
+
+    # ---------------------------------------------------------------- deployments
+    DeploymentPhase:
+      type: string
+      enum: [pending, pulling, ready, failed, removing]
+    DeploymentStatus:
+      type: object
+      required: [phase]
+      properties:
+        phase: { $ref: "#/components/schemas/DeploymentPhase" }
+        progress_bytes: { type: integer, format: int64 }
+        total_bytes: { type: integer, format: int64 }
+        message: { type: string }
+        updated_at: { type: string, format: date-time }
+        applied_revision: { type: integer, format: int64, description: Revision the node last reported for this deployment. }
+    Deployment:
+      type: object
+      required: [id, slug, name, driver, capabilities, model_ref, requirements, node_id, defaults, limits,
+                 available_to_all, grants, revision, status, created_at, mcp_tools]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string }
+        template_id: { type: [string, "null"], description: null for custom models. }
+        custom: { type: boolean }
+        driver: { $ref: "#/components/schemas/Driver" }
+        capabilities:
+          type: array
+          items: { $ref: "#/components/schemas/Capability" }
+        mcp_tools:
+          type: array
+          items: { type: string }
+        model_ref: { $ref: "#/components/schemas/ModelRef" }
+        requirements: { $ref: "#/components/schemas/Requirements" }
+        template:
+          description: Snapshot of the template at creation time (catalog changes never alter existing deployments).
+          $ref: "#/components/schemas/Template"
+        node_id: { type: string, format: uuid }
+        node_name: { type: string }
+        node_online: { type: boolean }
+        defaults: { $ref: "#/components/schemas/OptionValues" }
+        limits: { $ref: "#/components/schemas/OptionLimits" }
+        available_to_all: { type: boolean }
+        grants:
+          type: array
+          description: User ids granted access (in addition to `available_to_all`).
+          items: { type: string, format: uuid }
+        created_by: { type: [string, "null"], format: uuid }
+        created_by_email: { type: string }
+        revision: { type: integer, format: int64 }
+        status: { $ref: "#/components/schemas/DeploymentStatus" }
+        can_edit: { type: boolean, description: Whether the caller may edit/delete this deployment. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CustomModel:
+      type: object
+      required: [driver, model_ref, capabilities, requirements]
+      properties:
+        driver: { $ref: "#/components/schemas/Driver" }
+        name: { type: string, maxLength: 100 }
+        description: { type: string, maxLength: 2000 }
+        model_ref:
+          description: "ollama: name from registry.ollama.ai or `hf.co/<user>/<repo>[:quant]`; whispercpp: huggingface.co https URL + mandatory sha256 + filename."
+          $ref: "#/components/schemas/ModelRef"
+        capabilities:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/Capability" }
+        requirements:
+          type: object
+          description: Sizes as bytes or strings like "6G".
+          required: [ram, disk]
+          properties:
+            ram: { type: [integer, string] }
+            vram: { type: [integer, string] }
+            disk: { type: [integer, string] }
+            prefers_gpu: { type: boolean }
+        system_prompt: { type: string, maxLength: 8192 }
+    DeploymentCreate:
+      type: object
+      properties:
+        template_id: { type: string }
+        custom: { $ref: "#/components/schemas/CustomModel" }
+        slug: { type: string, pattern: "^[a-z0-9][a-z0-9.-]{1,62}$", description: "Default = template id (suffixed `-2`, `-3`... if taken)." }
+        name: { type: string, maxLength: 100 }
+        node_id: { type: string, format: uuid, description: Explicit node; otherwise the scheduler decides. }
+        defaults: { $ref: "#/components/schemas/OptionValues" }
+        limits: { $ref: "#/components/schemas/OptionLimits" }
+        available_to_all: { type: boolean, default: false }
+        grants:
+          type: array
+          items: { type: string, format: uuid }
+    DeploymentUpdate:
+      type: object
+      properties:
+        slug: { type: string, pattern: "^[a-z0-9][a-z0-9.-]{1,62}$" }
+        name: { type: string, maxLength: 100 }
+        defaults: { $ref: "#/components/schemas/OptionValues" }
+        limits: { $ref: "#/components/schemas/OptionLimits" }
+        available_to_all: { type: boolean }
+        grants:
+          type: array
+          items: { type: string, format: uuid }
+    PlanCandidate:
+      type: object
+      required: [node_id, node_name, fits, reasons]
+      properties:
+        node_id: { type: string, format: uuid }
+        node_name: { type: string }
+        fits: { type: boolean }
+        reasons:
+          type: array
+          items: { type: string }
+          description: Why the node does not fit (empty if it fits).
+        free: { $ref: "#/components/schemas/Resources" }
+        gpu: { type: boolean }
+    PlanResponse:
+      type: object
+      required: [candidates]
+      properties:
+        selected_node_id: { type: [string, "null"], format: uuid }
+        candidates:
+          type: array
+          items: { $ref: "#/components/schemas/PlanCandidate" }
+
+    # ---------------------------------------------------------------- nodes
+    GPU:
+      type: object
+      properties:
+        vendor: { type: string }
+        name: { type: string }
+        vram_bytes: { type: integer, format: int64 }
+    DriverInfo:
+      type: object
+      properties:
+        name: { type: string }
+        version: { type: string }
+        healthy: { type: boolean }
+        message: { type: string }
+        capabilities:
+          type: array
+          items: { type: string }
+    LoadedModel:
+      type: object
+      properties:
+        driver: { type: string }
+        model: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        vram_bytes: { type: integer, format: int64 }
+        expires_at: { type: [string, "null"], format: date-time }
+    Node:
+      type: object
+      required: [id, name, online, revoked, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        hostname: { type: string }
+        advertise_url: { type: string }
+        agent_version: { type: string }
+        online: { type: boolean }
+        revoked: { type: boolean }
+        connected_at: { type: [string, "null"], format: date-time }
+        last_seen_at: { type: [string, "null"], format: date-time }
+        cert_not_after: { type: [string, "null"], format: date-time }
+        hardware:
+          type: object
+          properties:
+            cpu_cores: { type: integer }
+            ram_bytes: { type: integer, format: int64 }
+            gpus:
+              type: array
+              items: { $ref: "#/components/schemas/GPU" }
+            disk_free_bytes: { type: integer, format: int64 }
+            disk_total_bytes: { type: integer, format: int64 }
+            os: { type: string }
+            arch: { type: string }
+        drivers:
+          type: array
+          items: { $ref: "#/components/schemas/DriverInfo" }
+        ceilings: { $ref: "#/components/schemas/Limits" }
+        limits: { $ref: "#/components/schemas/Limits" }
+        usage:
+          type: object
+          properties:
+            ram_used_bytes: { type: integer, format: int64 }
+            vram_used_bytes: { type: integer, format: int64 }
+            disk_used_bytes: { type: integer, format: int64 }
+            disk_free_bytes: { type: integer, format: int64 }
+            updated_at: { type: [string, "null"], format: date-time }
+        loaded_models:
+          type: array
+          items: { $ref: "#/components/schemas/LoadedModel" }
+        capacity:
+          description: Effective schedulable budget (limits, else ceilings, else hardware).
+          $ref: "#/components/schemas/Resources"
+        reserved:
+          description: Sum of requirements of deployments on this node.
+          $ref: "#/components/schemas/Resources"
+        deployment_count: { type: integer }
+        revision: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+    NodeUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        limits: { $ref: "#/components/schemas/Limits" }
+    EnrollToken:
+      type: object
+      required: [id, name, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        node_id: { type: [string, "null"], format: uuid, description: Set for re-enrollment tokens of an existing node. }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        used_at: { type: [string, "null"], format: date-time }
+        used_by_node_id: { type: [string, "null"], format: uuid }
+    EnrollTokenCreate:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        expires_in_seconds: { type: integer, minimum: 300, maximum: 2592000, default: 86400 }
+        node_id: { type: string, format: uuid, description: Re-enroll this existing (e.g. revoked) node instead of creating a new one. }
+    EnrollTokenCreated:
+      type: object
+      required: [enroll_token, token, ca_fingerprint]
+      properties:
+        enroll_token: { $ref: "#/components/schemas/EnrollToken" }
+        token: { type: string, description: "`mbx1.<ca fingerprint>.<secret>`. Shown once." }
+        ca_fingerprint: { type: string, description: "Human-readable CA fingerprint (colon hex)." }
+        grpc_endpoint: { type: string, description: "Hint for node.yaml `dashboard:` (host:port)." }
+
+    # ---------------------------------------------------------------- settings / audit / usage
+    Settings:
+      type: object
+      required: [allow_custom_models, allow_url_fetch, max_binary_input_bytes, default_rate_limit_per_minute]
+      properties:
+        allow_custom_models: { type: boolean, default: true, description: Installers may deploy custom (non-catalog) models. }
+        allow_url_fetch:
+          type: boolean
+          default: false
+          description: MCP tools may fetch image/audio inputs from https URLs (SSRF risk; private addresses are always blocked).
+        max_binary_input_bytes: { type: integer, minimum: 1024, maximum: 268435456, default: 20971520 }
+        default_rate_limit_per_minute: { type: integer, minimum: 0, default: 0, description: Per API key when the key has no own limit; 0 = unlimited. }
+    AuditEntry:
+      type: object
+      required: [id, at, action]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        actor_id: { type: [string, "null"], format: uuid }
+        actor_email: { type: string }
+        action: { type: string, examples: [auth.login, auth.login_failed, api_key.create, deployment.create, node.revoke] }
+        target_type: { type: string }
+        target_id: { type: string }
+        ip: { type: string }
+        detail:
+          type: object
+          additionalProperties: true
+    AuditPage:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEntry" }
+        next_before: { type: [integer, "null"], format: int64 }
+    UsageRow:
+      type: object
+      required: [requests, errors, prompt_tokens, completion_tokens]
+      properties:
+        bucket: { type: [string, "null"], format: date-time, description: Start of the hour/day; null for group_by=total. }
+        deployment_id: { type: [string, "null"], format: uuid }
+        slug: { type: string }
+        api_key_id: { type: [string, "null"], format: uuid }
+        api_key_name: { type: string }
+        user_id: { type: [string, "null"], format: uuid }
+        requests: { type: integer, format: int64 }
+        errors: { type: integer, format: int64 }
+        prompt_tokens: { type: integer, format: int64 }
+        completion_tokens: { type: integer, format: int64 }
+        avg_latency_ms: { type: number }
+    UsageResponse:
+      type: object
+      required: [from, to, group_by, rows, totals]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        group_by: { type: string, enum: [hour, day, total] }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/UsageRow" }
+        totals: { $ref: "#/components/schemas/UsageRow" }
+
+    # ---------------------------------------------------------------- native inference
+    ModelInfo:
+      type: object
+      required: [slug, name, driver, capabilities, ready, phase, mcp_tools, defaults, limits]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string }
+        template_id: { type: [string, "null"] }
+        driver: { $ref: "#/components/schemas/Driver" }
+        capabilities:
+          type: array
+          items: { $ref: "#/components/schemas/Capability" }
+        mcp_tools:
+          type: array
+          items: { type: string }
+        ready: { type: boolean, description: Phase is ready and the node is online. }
+        phase: { $ref: "#/components/schemas/DeploymentPhase" }
+        defaults: { $ref: "#/components/schemas/OptionValues" }
+        limits: { $ref: "#/components/schemas/OptionLimits" }
+        system_prompt: { type: string }
+        license: { type: string }
+        endpoints:
+          type: object
+          properties:
+            native: { type: string, examples: ["/api/v1/models/gemma4-e4b"] }
+            openai_model: { type: string, description: Value for the OpenAI `model` field. }
+            mcp: { type: string, examples: ["/mcp/gemma4-e4b"] }
+    Usage:
+      type: object
+      properties:
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+    Timings:
+      type: object
+      description: Durations in milliseconds as reported by the backend.
+      properties:
+        total_ms: { type: number }
+        load_ms: { type: number }
+        prompt_eval_ms: { type: number }
+        eval_ms: { type: number }
+    ToolCall:
+      type: object
+      required: [function]
+      properties:
+        id: { type: string }
+        type: { type: string, const: function }
+        function:
+          type: object
+          required: [name]
+          properties:
+            name: { type: string }
+            arguments:
+              description: Object (native API) or JSON string (OpenAI API).
+              type: [object, string]
+    ToolDefinition:
+      type: object
+      required: [type, function]
+      properties:
+        type: { type: string, const: function }
+        function:
+          type: object
+          required: [name]
+          properties:
+            name: { type: string, maxLength: 64 }
+            description: { type: string }
+            parameters: { type: object, additionalProperties: true }
+    NativeMessage:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string, enum: [system, user, assistant, tool] }
+        content: { type: string }
+        images:
+          type: array
+          description: Base64 images (or data URLs); requires capability `vision`.
+          items: { type: string }
+        thinking: { type: string }
+        tool_calls:
+          type: array
+          items: { $ref: "#/components/schemas/ToolCall" }
+        tool_name: { type: string, description: For role tool, the tool that produced the content. }
+    NativeChatRequest:
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/NativeMessage" }
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/ToolDefinition" }
+        options:
+          description: Any option of the model's schema (incl. `format`, `think`, `keep_alive`).
+          $ref: "#/components/schemas/OptionValues"
+        stream: { type: boolean, default: false }
+    NativeChatResponse:
+      type: object
+      required: [model, message, done_reason, usage]
+      properties:
+        model: { type: string, description: Slug. }
+        created_at: { type: string, format: date-time }
+        message: { $ref: "#/components/schemas/NativeMessage" }
+        done_reason: { type: string, examples: [stop, length, tool_calls] }
+        usage: { $ref: "#/components/schemas/Usage" }
+        timings: { $ref: "#/components/schemas/Timings" }
+    NativeChatChunk:
+      type: object
+      description: One NDJSON line. Intermediate lines have `done:false` and a partial `message`; the last has `done:true`, `done_reason`, `usage`, `timings`; on failure a final `{error, code}` line.
+      properties:
+        model: { type: string }
+        message: { $ref: "#/components/schemas/NativeMessage" }
+        done: { type: boolean }
+        done_reason: { type: string }
+        usage: { $ref: "#/components/schemas/Usage" }
+        timings: { $ref: "#/components/schemas/Timings" }
+        error: { type: string }
+        code: { type: string }
+    NativeGenerateRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt: { type: string }
+        system: { type: string }
+        suffix: { type: string }
+        images:
+          type: array
+          items: { type: string }
+        options: { $ref: "#/components/schemas/OptionValues" }
+        stream: { type: boolean, default: false }
+    NativeGenerateResponse:
+      type: object
+      required: [model, response, done_reason, usage]
+      properties:
+        model: { type: string }
+        created_at: { type: string, format: date-time }
+        response: { type: string }
+        thinking: { type: string }
+        done_reason: { type: string }
+        usage: { $ref: "#/components/schemas/Usage" }
+        timings: { $ref: "#/components/schemas/Timings" }
+    NativeGenerateChunk:
+      type: object
+      properties:
+        model: { type: string }
+        response: { type: string }
+        thinking: { type: string }
+        done: { type: boolean }
+        done_reason: { type: string }
+        usage: { $ref: "#/components/schemas/Usage" }
+        timings: { $ref: "#/components/schemas/Timings" }
+        error: { type: string }
+        code: { type: string }
+    NativeEmbedRequest:
+      type: object
+      required: [input]
+      properties:
+        input:
+          oneOf:
+            - type: string
+            - type: array
+              minItems: 1
+              maxItems: 2048
+              items: { type: string }
+        options:
+          description: e.g. `dimensions`, `truncate`, `num_ctx`, `keep_alive`.
+          $ref: "#/components/schemas/OptionValues"
+    NativeEmbedResponse:
+      type: object
+      required: [model, embeddings, dimensions, usage]
+      properties:
+        model: { type: string }
+        embeddings:
+          type: array
+          items:
+            type: array
+            items: { type: number }
+        dimensions: { type: integer }
+        usage: { $ref: "#/components/schemas/Usage" }
+    NativeOCRRequest:
+      type: object
+      required: [image]
+      properties:
+        image: { type: string, description: "Base64 image or `data:image/...;base64,` URL." }
+        prompt: { type: string, maxLength: 4096, description: Only for models without a fixed system_prompt. }
+        options: { $ref: "#/components/schemas/OptionValues" }
+    NativeOCRResponse:
+      type: object
+      required: [model, text, usage]
+      properties:
+        model: { type: string }
+        text: { type: string, description: Recognized text (usually Markdown). }
+        usage: { $ref: "#/components/schemas/Usage" }
+        timings: { $ref: "#/components/schemas/Timings" }
+    TranscriptionResponse:
+      type: object
+      description: whisper.cpp JSON output (`verbose_json` adds `segments`, `language`, `duration`).
+      required: [text]
+      properties:
+        text: { type: string }
+        language: { type: string }
+        duration: { type: number }
+        segments:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      additionalProperties: true
+
+    # ---------------------------------------------------------------- OpenAI
+    OpenAIModel:
+      type: object
+      required: [id, object, created, owned_by]
+      properties:
+        id: { type: string, description: Deployment slug. }
+        object: { type: string, const: model }
+        created: { type: integer }
+        owned_by: { type: string, const: modelbox }
+        x_modelbox:
+          type: object
+          properties:
+            name: { type: string }
+            capabilities:
+              type: array
+              items: { $ref: "#/components/schemas/Capability" }
+            driver: { type: string }
+            ready: { type: boolean }
+    OpenAIModelList:
+      type: object
+      required: [object, data]
+      properties:
+        object: { type: string, const: list }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/OpenAIModel" }
+    OpenAIContentPart:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [text, image_url] }
+        text: { type: string }
+        image_url:
+          type: object
+          required: [url]
+          properties:
+            url: { type: string, description: "`data:image/<type>;base64,...` only." }
+            detail: { type: string }
+    OpenAIMessage:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string, enum: [system, developer, user, assistant, tool] }
+        content:
+          oneOf:
+            - type: string
+            - type: "null"
+            - type: array
+              items: { $ref: "#/components/schemas/OpenAIContentPart" }
+        name: { type: string }
+        tool_calls:
+          type: array
+          items: { $ref: "#/components/schemas/ToolCall" }
+        tool_call_id: { type: string }
+    OpenAIChatRequest:
+      type: object
+      required: [model, messages]
+      properties:
+        model: { type: string, description: Deployment slug. }
+        messages:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/OpenAIMessage" }
+        stream: { type: boolean, default: false }
+        stream_options:
+          type: object
+          properties:
+            include_usage: { type: boolean }
+        temperature: { type: number }
+        top_p: { type: number }
+        max_tokens: { type: integer }
+        max_completion_tokens: { type: integer }
+        stop:
+          oneOf:
+            - type: string
+            - type: array
+              items: { type: string }
+        seed: { type: integer }
+        presence_penalty: { type: number }
+        frequency_penalty: { type: number }
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/ToolDefinition" }
+        tool_choice:
+          description: "`auto` or `none` (none drops the tools)."
+          type: [string, object]
+        response_format:
+          type: object
+          properties:
+            type: { type: string, enum: [text, json_object, json_schema] }
+            json_schema:
+              type: object
+              properties:
+                name: { type: string }
+                schema: { type: object, additionalProperties: true }
+                strict: { type: boolean }
+        reasoning_effort: { type: string, enum: [none, low, medium, high] }
+        logprobs: { type: boolean }
+        top_logprobs: { type: integer }
+        n: { type: integer, const: 1 }
+        user: { type: string }
+        top_k: { type: integer }
+        min_p: { type: number }
+        repeat_penalty: { type: number }
+        num_ctx: { type: integer }
+        keep_alive: { type: [string, integer] }
+        options: { $ref: "#/components/schemas/OptionValues" }
+    OpenAIChatResponse:
+      type: object
+      required: [id, object, created, model, choices]
+      properties:
+        id: { type: string }
+        object: { type: string, const: chat.completion }
+        created: { type: integer }
+        model: { type: string }
+        system_fingerprint: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              message:
+                type: object
+                properties:
+                  role: { type: string, const: assistant }
+                  content: { type: [string, "null"] }
+                  reasoning: { type: string, description: Thinking output, if any. }
+                  tool_calls:
+                    type: array
+                    items: { $ref: "#/components/schemas/ToolCall" }
+              finish_reason: { type: string, enum: [stop, length, tool_calls] }
+        usage: { $ref: "#/components/schemas/Usage" }
+    OpenAIChatChunk:
+      type: object
+      properties:
+        id: { type: string }
+        object: { type: string, const: chat.completion.chunk }
+        created: { type: integer }
+        model: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              delta:
+                type: object
+                properties:
+                  role: { type: string }
+                  content: { type: string }
+                  reasoning: { type: string }
+                  tool_calls:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/ToolCall"
+                        - type: object
+                          properties:
+                            index: { type: integer }
+              finish_reason: { type: [string, "null"] }
+        usage:
+          oneOf:
+            - $ref: "#/components/schemas/Usage"
+            - type: "null"
+    OpenAICompletionRequest:
+      type: object
+      required: [model, prompt]
+      properties:
+        model: { type: string }
+        prompt: { type: string, description: A single string (arrays of prompts are not supported). }
+        suffix: { type: string }
+        stream: { type: boolean }
+        stream_options:
+          type: object
+          properties:
+            include_usage: { type: boolean }
+        temperature: { type: number }
+        top_p: { type: number }
+        max_tokens: { type: integer }
+        stop:
+          oneOf:
+            - type: string
+            - type: array
+              items: { type: string }
+        seed: { type: integer }
+        presence_penalty: { type: number }
+        frequency_penalty: { type: number }
+        options: { $ref: "#/components/schemas/OptionValues" }
+    OpenAICompletionResponse:
+      type: object
+      required: [id, object, created, model, choices]
+      properties:
+        id: { type: string }
+        object: { type: string, const: text_completion }
+        created: { type: integer }
+        model: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              text: { type: string }
+              finish_reason: { type: [string, "null"] }
+        usage: { $ref: "#/components/schemas/Usage" }
+    OpenAIEmbeddingRequest:
+      type: object
+      required: [model, input]
+      properties:
+        model: { type: string }
+        input:
+          oneOf:
+            - type: string
+            - type: array
+              items: { type: string }
+        encoding_format: { type: string, enum: [float, base64], default: float }
+        dimensions: { type: integer }
+        user: { type: string }
+        options: { $ref: "#/components/schemas/OptionValues" }
+    OpenAIEmbeddingResponse:
+      type: object
+      required: [object, data, model, usage]
+      properties:
+        object: { type: string, const: list }
+        data:
+          type: array
+          items:
+            type: object
+            required: [object, index, embedding]
+            properties:
+              object: { type: string, const: embedding }
+              index: { type: integer }
+              embedding:
+                description: Float array, or base64 little-endian float32 when encoding_format=base64.
+                oneOf:
+                  - type: array
+                    items: { type: number }
+                  - type: string
+        model: { type: string }
+        usage:
+          type: object
+          properties:
+            prompt_tokens: { type: integer }
+            total_tokens: { type: integer }
+    OpenAITranscriptionRequest:
+      type: object
+      required: [file, model]
+      properties:
+        file: { type: string, format: binary }
+        model: { type: string, description: Deployment slug. }
+        language: { type: string }
+        prompt: { type: string }
+        response_format: { type: string, enum: [json, text, srt, vtt, verbose_json], default: json }
+        temperature: { type: number }
+        options: { type: string, description: JSON object with further whisper options (modelbox extension). }
+
+    # ---------------------------------------------------------------- MCP
+    JSONRPCMessage:
+      type: object
+      description: JSON-RPC 2.0 request, notification or response (see the MCP specification).
+      required: [jsonrpc]
+      properties:
+        jsonrpc: { type: string, const: "2.0" }
+        id: { type: [string, integer] }
+        method: { type: string }
+        params: { type: object, additionalProperties: true }
+        result: { type: object, additionalProperties: true }
+        error:
+          type: object
+          properties:
+            code: { type: integer }
+            message: { type: string }
+            data: {}
