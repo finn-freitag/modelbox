@@ -40,5 +40,5 @@ USER 10001:10001
 ENV MODELBOX_DATA_DIR=/data TMPDIR=/data/tmp
 VOLUME ["/data"]
 EXPOSE 8080 7443
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["/modelbox-dashboard", "healthcheck"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=2s --retries=3 CMD ["/modelbox-dashboard", "healthcheck"]
 ENTRYPOINT ["/modelbox-dashboard"]

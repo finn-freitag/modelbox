@@ -27,5 +27,5 @@ COPY --from=build /out/etc/modelbox /etc/modelbox
 USER 10001:10001
 ENV MODELBOX_NODE_DATA_DIR=/data
 EXPOSE 7444
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/modelbox-node", "-healthcheck"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --start-interval=2s --retries=3 CMD ["/modelbox-node", "-healthcheck"]
 ENTRYPOINT ["/modelbox-node"]
