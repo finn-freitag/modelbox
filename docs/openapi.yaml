@@ -1981,6 +1981,7 @@ components:
         expires_at: { type: string, format: date-time }
         used_at: { type: [string, "null"], format: date-time }
         used_by_node_id: { type: [string, "null"], format: uuid }
+        bootstrap: { type: boolean, description: Registered from MODELBOX_BOOTSTRAP_ENROLL_TOKEN (all-in-one setup). }
     EnrollTokenCreate:
       type: object
       properties:
