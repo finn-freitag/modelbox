@@ -28,6 +28,13 @@ func TestRegistry(t *testing.T) {
 	type cfg struct {
 		URL string `yaml:"url"`
 	}
+	// The registry is process-global: unregister so the test can run again
+	// with -count>1 (the duplicate-Register check below would panic otherwise).
+	t.Cleanup(func() {
+		mu.Lock()
+		delete(factories, "fake-test")
+		mu.Unlock()
+	})
 	Register("fake-test", func(env Env, n *yaml.Node) (Driver, error) {
 		c := cfg{URL: "http://default:1"}
 		if err := DecodeConfig(n, &c); err != nil {

@@ -77,11 +77,13 @@ func dockerCmd(args ...string) *exec.Cmd {
 
 func startPostgres() (string, func(), error) {
 	name := fmt.Sprintf("mbx-it-%d", time.Now().UnixNano())
-	out, err := dockerCmd("run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=test", "-p", "127.0.0.1::5432", "postgres:17-alpine").CombinedOutput()
+	out, err := dockerCmd("run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=test",
+		"--tmpfs", "/var/lib/postgresql/data", "-p", "127.0.0.1::5432", "postgres:17-alpine").CombinedOutput()
 	if err != nil {
 		return "", nil, fmt.Errorf("%v: %s", err, out)
 	}
-	stop := func() { _ = dockerCmd("rm", "-f", name).Run() }
+	// -v: also remove anonymous volumes (rm -f alone leaks them).
+	stop := func() { _ = dockerCmd("rm", "-f", "-v", name).Run() }
 	out, err = dockerCmd("port", name, "5432/tcp").Output()
 	if err != nil {
 		stop()
