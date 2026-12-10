@@ -83,9 +83,8 @@ func TestReconcilerWelcomeEnsureAndRemove(t *testing.T) {
 	h.r.Welcome(&modelboxv1.Welcome{Revision: 5, Deployments: []*modelboxv1.Deployment{fakeDep("a", "m1", 1, 0), fakeDep("b", "m1", 1, 0)}})
 	h.waitPhase("a", phaseReady)
 	h.waitPhase("b", phaseReady)
-	if !h.sawPhase("a", phasePulling) && !h.sawPhase("b", phasePulling) {
-		t.Error("no PULLING status reported")
-	}
+	// (PULLING may be coalesced away for instant pulls; it is covered by
+	// TestReconcilerModelChangeCancelsAndCollectsOld.)
 	if spec, ready, ok := h.r.Lookup("a"); !ok || !ready || spec.GetId() != "a" {
 		t.Fatalf("lookup a = %v %v %v", spec, ready, ok)
 	}

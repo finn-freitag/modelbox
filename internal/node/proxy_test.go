@@ -101,8 +101,8 @@ func newProxyHarness(t *testing.T, maxBody int64, timeout time.Duration) *proxyH
 		return &modelboxv1.Deployment{Id: id, Driver: "ollama", ModelRef: &modelboxv1.ModelRef{Ref: &modelboxv1.ModelRef_Ollama{Ollama: &modelboxv1.OllamaModel{Name: name}}}}
 	}
 	lookup := mapLookup{
-		"dep-chat":     {ol("dep-chat", "qwen3:0.6b"), true},
-		"dep-pending":  {ol("dep-pending", "qwen3:4b"), false},
+		"dep-chat":    {ol("dep-chat", "qwen3:0.6b"), true},
+		"dep-pending": {ol("dep-pending", "qwen3:4b"), false},
 		"dep-whisper": {&modelboxv1.Deployment{Id: "dep-whisper", Driver: "whispercpp", ModelRef: &modelboxv1.ModelRef{Ref: &modelboxv1.ModelRef_File{
 			File: &modelboxv1.FileModel{Url: "https://huggingface.co/x/ggml-tiny.bin", Sha256: strings.Repeat("a", 64), Filename: "ggml-tiny.bin"}}}}, true},
 	}
