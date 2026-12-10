@@ -1,0 +1,250 @@
+package store
+
+import (
+	"time"
+
+	"github.com/finn-freitag/modelbox/internal/catalog"
+	"github.com/finn-freitag/modelbox/internal/catalog/options"
+)
+
+// NilUUID is used as api_key_id in usage rows of session-authenticated calls.
+const NilUUID = "00000000-0000-0000-0000-000000000000"
+
+// User is a local account.
+type User struct {
+	ID           string     `json:"id"`
+	Email        string     `json:"email"`
+	Name         string     `json:"name"`
+	Role         string     `json:"role"`
+	Disabled     bool       `json:"disabled"`
+	PasswordHash string     `json:"-"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	LastLoginAt  *time.Time `json:"last_login_at"`
+}
+
+// APIKey is a stored API key (the secret itself is never stored).
+type APIKey struct {
+	ID                 string     `json:"id"`
+	UserID             string     `json:"user_id"`
+	UserEmail          string     `json:"user_email,omitempty"`
+	Name               string     `json:"name"`
+	Prefix             string     `json:"prefix"`
+	Hash               string     `json:"-"`
+	Scopes             []string   `json:"scopes"`
+	AllModels          bool       `json:"all_models"`
+	DeploymentIDs      []string   `json:"deployment_ids"`
+	ExpiresAt          *time.Time `json:"expires_at"`
+	RateLimitPerMinute *int       `json:"rate_limit_per_minute"`
+	LastUsedAt         *time.Time `json:"last_used_at"`
+	CreatedAt          time.Time  `json:"created_at"`
+}
+
+// Limits are node resource budgets (mirror of the proto message; JSON shape
+// of the API). 0 = unset.
+type Limits struct {
+	MaxRAMBytes     int64 `json:"max_ram_bytes"`
+	MaxVRAMBytes    int64 `json:"max_vram_bytes"`
+	MaxDiskBytes    int64 `json:"max_disk_bytes"`
+	MaxLoadedModels int32 `json:"max_loaded_models"`
+	NumParallel     int32 `json:"num_parallel"`
+	CPUThreads      int32 `json:"cpu_threads"`
+}
+
+// GPU is a GPU reported by a node.
+type GPU struct {
+	Vendor    string `json:"vendor"`
+	Name      string `json:"name"`
+	VRAMBytes int64  `json:"vram_bytes"`
+}
+
+// Hardware is the detected node hardware.
+type Hardware struct {
+	CPUCores       int32  `json:"cpu_cores"`
+	RAMBytes       int64  `json:"ram_bytes"`
+	GPUs           []GPU  `json:"gpus"`
+	DiskFreeBytes  int64  `json:"disk_free_bytes"`
+	DiskTotalBytes int64  `json:"disk_total_bytes"`
+	OS             string `json:"os"`
+	Arch           string `json:"arch"`
+}
+
+// VRAMBytes sums the VRAM of all GPUs.
+func (h Hardware) VRAMBytes() int64 {
+	var n int64
+	for _, g := range h.GPUs {
+		n += g.VRAMBytes
+	}
+	return n
+}
+
+// DriverInfo is a node driver's state.
+type DriverInfo struct {
+	Name         string   `json:"name"`
+	Version      string   `json:"version"`
+	Healthy      bool     `json:"healthy"`
+	Message      string   `json:"message"`
+	Capabilities []string `json:"capabilities"`
+}
+
+// LoadedModel is a model loaded on a node.
+type LoadedModel struct {
+	Driver    string     `json:"driver"`
+	Model     string     `json:"model"`
+	SizeBytes int64      `json:"size_bytes"`
+	VRAMBytes int64      `json:"vram_bytes"`
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+// NodeUsage is the latest heartbeat.
+type NodeUsage struct {
+	RAMUsedBytes  int64      `json:"ram_used_bytes"`
+	VRAMUsedBytes int64      `json:"vram_used_bytes"`
+	DiskUsedBytes int64      `json:"disk_used_bytes"`
+	DiskFreeBytes int64      `json:"disk_free_bytes"`
+	UpdatedAt     *time.Time `json:"updated_at"`
+}
+
+// Node is an enrolled node.
+type Node struct {
+	ID             string
+	Name           string
+	Hostname       string
+	AdvertiseURL   string
+	AgentVersion   string
+	CertSerial     *string
+	CertNotAfter   *time.Time
+	PrevCertSerial *string
+	RenewedAt      *time.Time
+	Hardware       Hardware
+	Drivers        []DriverInfo
+	Ceilings       Limits
+	Limits         Limits
+	Usage          NodeUsage
+	LoadedModels   []LoadedModel
+	Revision       int64
+	ConnectedAt    *time.Time
+	LastSeenAt     *time.Time
+	CreatedAt      time.Time
+}
+
+// Revoked reports whether the node has no valid certificate.
+func (n *Node) Revoked() bool { return n.CertSerial == nil }
+
+// SerialAccepted reports whether a presented certificate serial is valid for
+// the node: the current serial, or the previous one within grace after a
+// renewal (the node swaps its inference certificate asynchronously).
+func (n *Node) SerialAccepted(serial string, now time.Time, grace time.Duration) bool {
+	if n.CertSerial == nil {
+		return false
+	}
+	if *n.CertSerial == serial {
+		return true
+	}
+	return n.PrevCertSerial != nil && *n.PrevCertSerial == serial && n.RenewedAt != nil && now.Sub(*n.RenewedAt) < grace
+}
+
+// EnrollToken is a stored enrollment token (hash only).
+type EnrollToken struct {
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	NodeID       *string    `json:"node_id"`
+	CreatedBy    *string    `json:"created_by"`
+	CreatedAt    time.Time  `json:"created_at"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+	UsedAt       *time.Time `json:"used_at"`
+	UsedByNodeID *string    `json:"used_by_node_id"`
+	Bootstrap    bool       `json:"bootstrap"`
+}
+
+// Deployment phases as stored (lowercase proto names).
+const (
+	PhasePending  = "pending"
+	PhasePulling  = "pulling"
+	PhaseReady    = "ready"
+	PhaseFailed   = "failed"
+	PhaseRemoving = "removing"
+)
+
+// Deployment is a model deployed on a node.
+type Deployment struct {
+	ID              string
+	Slug            string
+	Name            string
+	NodeID          string
+	NodeName        string
+	Driver          string
+	TemplateID      *string
+	Template        catalog.Template // snapshot
+	Defaults        options.Values
+	Limits          options.Limits
+	AvailableToAll  bool
+	CreatedBy       *string
+	CreatedByEmail  string
+	Revision        int64
+	Deleting        bool
+	Phase           string
+	ProgressBytes   int64
+	TotalBytes      int64
+	StatusMessage   string
+	StatusRevision  int64
+	StatusUpdatedAt time.Time
+	Grants          []string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// AuditEntry is one audit log row.
+type AuditEntry struct {
+	ID         int64          `json:"id"`
+	At         time.Time      `json:"at"`
+	ActorID    *string        `json:"actor_id"`
+	ActorEmail string         `json:"actor_email"`
+	Action     string         `json:"action"`
+	TargetType string         `json:"target_type"`
+	TargetID   string         `json:"target_id"`
+	IP         string         `json:"ip"`
+	Detail     map[string]any `json:"detail"`
+}
+
+// UsageDelta is one increment of usage counters.
+type UsageDelta struct {
+	Hour             time.Time
+	APIKeyID         string
+	DeploymentID     string
+	UserID           string
+	Slug             string
+	Requests         int64
+	Errors           int64
+	PromptTokens     int64
+	CompletionTokens int64
+	LatencyMSSum     int64
+}
+
+// UsageRow is an aggregated usage row (API shape).
+type UsageRow struct {
+	Bucket           *time.Time `json:"bucket"`
+	DeploymentID     *string    `json:"deployment_id"`
+	Slug             string     `json:"slug,omitempty"`
+	APIKeyID         *string    `json:"api_key_id"`
+	APIKeyName       string     `json:"api_key_name,omitempty"`
+	UserID           *string    `json:"user_id"`
+	Requests         int64      `json:"requests"`
+	Errors           int64      `json:"errors"`
+	PromptTokens     int64      `json:"prompt_tokens"`
+	CompletionTokens int64      `json:"completion_tokens"`
+	AvgLatencyMS     float64    `json:"avg_latency_ms"`
+}
+
+// Settings are the global runtime settings (admin-editable).
+type Settings struct {
+	AllowCustomModels         bool  `json:"allow_custom_models"`
+	AllowURLFetch             bool  `json:"allow_url_fetch"`
+	MaxBinaryInputBytes       int64 `json:"max_binary_input_bytes"`
+	DefaultRateLimitPerMinute int   `json:"default_rate_limit_per_minute"`
+}
+
+// DefaultSettings are used until an admin saves settings.
+func DefaultSettings() Settings {
+	return Settings{AllowCustomModels: true, AllowURLFetch: false, MaxBinaryInputBytes: 20 << 20}
+}
