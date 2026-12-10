@@ -270,6 +270,20 @@ func (c *Core) CreateDeployment(ctx context.Context, a Actor, in DeploymentInput
 	} else if taken {
 		return nil, apierr.New(apierr.Conflict, "slug %q is already in use", slug)
 	}
+	if t.ModelRef.IsFile() {
+		// Nodes store whisper files by name: two deployments must not use the
+		// same file name for different content.
+		all, err := q.ListDeployments(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range all {
+			r := o.Template.ModelRef
+			if r.IsFile() && r.Filename == t.ModelRef.Filename && r.SHA256 != t.ModelRef.SHA256 {
+				return nil, apierr.New(apierr.Conflict, "deployment %q already uses file name %q with a different sha256", o.Slug, r.Filename)
+			}
+		}
+	}
 	nodes, _, err := c.schedulerNodes(ctx, q)
 	if err != nil {
 		return nil, err

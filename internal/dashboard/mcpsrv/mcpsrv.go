@@ -102,9 +102,23 @@ func (s *Server) Handler() http.Handler {
 				r.Header.Set("Authorization", "Bearer "+k)
 			}
 		}
-		protected.ServeHTTP(w, r)
+		protected.ServeHTTP(&authHeaderWriter{ResponseWriter: w}, r)
 	})
 }
+
+// authHeaderWriter adds a WWW-Authenticate challenge to 401 responses.
+type authHeaderWriter struct{ http.ResponseWriter }
+
+func (a *authHeaderWriter) WriteHeader(code int) {
+	if code == http.StatusUnauthorized && a.Header().Get("WWW-Authenticate") == "" {
+		a.Header().Set("WWW-Authenticate", `Bearer realm="modelbox"`)
+	}
+	a.ResponseWriter.WriteHeader(code)
+}
+
+func (a *authHeaderWriter) Unwrap() http.ResponseWriter { return a.ResponseWriter }
+
+func (a *authHeaderWriter) Flush() { _ = http.NewResponseController(a.ResponseWriter).Flush() }
 
 func principalFrom(r *http.Request) (principalInfo, bool) {
 	ti := auth.TokenInfoFromContext(r.Context())

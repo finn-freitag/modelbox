@@ -159,7 +159,7 @@ func nodeErr(resp *http.Response) error {
 	switch {
 	case resp.StatusCode == http.StatusRequestEntityTooLarge:
 		return apierr.New(apierr.PayloadTooLarge, "request too large for the node")
-	case resp.StatusCode == http.StatusServiceUnavailable, body.Code == "deployment_not_found", body.Code == "deployment_not_ready":
+	case resp.StatusCode == http.StatusServiceUnavailable, body.Code == "deployment_not_found", body.Code == "deployment_not_ready", body.Code == "model_load_failed", body.Code == "upstream_unavailable":
 		e := apierr.New(apierr.Unavailable, "model is not available on its node right now")
 		e.RetryAfter = 5
 		return e
