@@ -1,0 +1,3 @@
+# Filled by the Docker build (web/dist is copied here before go build).
+dist/*
+!dist/.gitkeep

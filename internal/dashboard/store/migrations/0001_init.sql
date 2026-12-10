@@ -9,6 +9,7 @@ CREATE TABLE users (
     password_hash text NOT NULL,
     role          text NOT NULL,
     disabled      boolean NOT NULL DEFAULT false,
+    must_change_password boolean NOT NULL DEFAULT false,
     created_at    timestamptz NOT NULL DEFAULT now(),
     updated_at    timestamptz NOT NULL DEFAULT now(),
     last_login_at timestamptz

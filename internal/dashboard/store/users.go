@@ -9,11 +9,11 @@ import (
 	"github.com/finn-freitag/modelbox/internal/dashboard/apierr"
 )
 
-const userCols = `id::text, email, name, role, disabled, password_hash, created_at, updated_at, last_login_at`
+const userCols = `id::text, email, name, role, disabled, must_change_password, password_hash, created_at, updated_at, last_login_at`
 
 func scanUser(r pgx.Row) (*User, error) {
 	var u User
-	if err := r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
+	if err := r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled, &u.MustChangePassword, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
 		return nil, mapErr(err)
 	}
 	return &u, nil
@@ -21,9 +21,9 @@ func scanUser(r pgx.Row) (*User, error) {
 
 // CreateUser inserts u (ID must be set).
 func (q *Q) CreateUser(ctx context.Context, u *User) error {
-	return mapErr(q.q.QueryRow(ctx, `INSERT INTO users (id, email, name, role, password_hash, disabled)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at, updated_at`,
-		u.ID, u.Email, u.Name, u.Role, u.PasswordHash, u.Disabled).Scan(&u.CreatedAt, &u.UpdatedAt))
+	return mapErr(q.q.QueryRow(ctx, `INSERT INTO users (id, email, name, role, password_hash, disabled, must_change_password)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at, updated_at`,
+		u.ID, u.Email, u.Name, u.Role, u.PasswordHash, u.Disabled, u.MustChangePassword).Scan(&u.CreatedAt, &u.UpdatedAt))
 }
 
 // GetUser returns a user by id.
@@ -72,8 +72,8 @@ func (q *Q) LockAdmins(ctx context.Context) ([]string, error) {
 
 // UpdateUser stores name, role, disabled and password hash of u.
 func (q *Q) UpdateUser(ctx context.Context, u *User) error {
-	return mapErr(q.q.QueryRow(ctx, `UPDATE users SET name = $2, role = $3, disabled = $4, password_hash = $5, updated_at = now()
-		WHERE id = $1 RETURNING updated_at`, u.ID, u.Name, u.Role, u.Disabled, u.PasswordHash).Scan(&u.UpdatedAt))
+	return mapErr(q.q.QueryRow(ctx, `UPDATE users SET name = $2, role = $3, disabled = $4, password_hash = $5, must_change_password = $6, updated_at = now()
+		WHERE id = $1 RETURNING updated_at`, u.ID, u.Name, u.Role, u.Disabled, u.PasswordHash, u.MustChangePassword).Scan(&u.UpdatedAt))
 }
 
 // DeleteUser deletes a user.
@@ -166,7 +166,7 @@ func (q *Q) APIKeyByHash(ctx context.Context, hash string) (*APIKey, *User, erro
 	var u User
 	if err := row.Scan(&k.ID, &k.UserID, &k.UserEmail, &k.Name, &k.Prefix, &k.Hash, &k.Scopes, &k.AllModels,
 		&k.DeploymentIDs, &k.ExpiresAt, &k.RateLimitPerMinute, &k.LastUsedAt, &k.CreatedAt,
-		&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
+		&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled, &u.MustChangePassword, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
 		return nil, nil, mapErr(err)
 	}
 	return &k, &u, nil

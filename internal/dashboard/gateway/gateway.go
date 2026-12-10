@@ -1,0 +1,227 @@
+// Package gateway implements the public inference APIs (ARCHITECTURE.md §7):
+// the OpenAI-compatible /v1 endpoints and the native per-model API under
+// /api/v1/models/{slug}. Requests are translated to the drivers' native APIs
+// (ollama /api/chat, /api/generate, /api/embed; whisper.cpp /inference) so
+// every driver option can be set per request, and forwarded to the node that
+// hosts the deployment (package nodeclient).
+//
+// Options are merged with options.MergeOptions (template defaults →
+// deployment defaults → request) bounded by template ∩ deployment limits and
+// node ceilings. Ollama NDJSON streams are converted to OpenAI SSE (or
+// normalized NDJSON for the native API) with per-event flushing, keep-alive
+// comments and upstream cancellation when the client disconnects. Usage
+// (requests, errors, tokens from ollama eval counts, latency) is aggregated
+// per hour, key and deployment.
+//
+// Authentication happens in the API layer; handlers receive the principal.
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/finn-freitag/modelbox/internal/catalog"
+	"github.com/finn-freitag/modelbox/internal/catalog/options"
+	"github.com/finn-freitag/modelbox/internal/dashboard/apierr"
+	"github.com/finn-freitag/modelbox/internal/dashboard/auth"
+	"github.com/finn-freitag/modelbox/internal/dashboard/authz"
+	"github.com/finn-freitag/modelbox/internal/dashboard/config"
+	"github.com/finn-freitag/modelbox/internal/dashboard/core"
+	"github.com/finn-freitag/modelbox/internal/dashboard/nodeclient"
+	"github.com/finn-freitag/modelbox/internal/dashboard/store"
+)
+
+// Doer sends a request to a node (nodeclient.Client; replaceable in tests).
+type Doer interface {
+	Do(ctx context.Context, r nodeclient.Request) (*http.Response, error)
+}
+
+// Gateway serves inference.
+type Gateway struct {
+	Core      *core.Core
+	Nodes     Doer
+	Cfg       *config.Config
+	Log       *slog.Logger
+	Usage     *Usage
+	limiter   *auth.Limiter
+	KeepAlive time.Duration // SSE keep-alive interval (default 15s)
+}
+
+// New returns a gateway.
+func New(c *core.Core, nodes Doer, cfg *config.Config, log *slog.Logger, usage *Usage) *Gateway {
+	return &Gateway{Core: c, Nodes: nodes, Cfg: cfg, Log: log, Usage: usage, limiter: auth.NewLimiter(), KeepAlive: 15 * time.Second}
+}
+
+// RateLimit enforces the per-key request rate (key limit, else the default
+// from settings). Session principals are not limited here.
+func (g *Gateway) RateLimit(p *authz.Principal, keyLimit *int) error {
+	if p.Key == nil {
+		return nil
+	}
+	limit := g.Core.Settings().DefaultRateLimitPerMinute
+	if keyLimit != nil {
+		limit = *keyLimit
+	}
+	if ok, wait := g.limiter.Allow("key:"+p.Key.ID, limit, limit); !ok {
+		e := apierr.New(apierr.RateLimited, "rate limit of %d requests per minute exceeded", limit)
+		e.RetryAfter = int(wait/time.Second) + 1
+		return e
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- model checks
+
+func hasCap(m core.Model, caps ...catalog.Capability) bool {
+	for _, c := range caps {
+		if m.D.Template.HasCapability(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func requireCap(m core.Model, what string, caps ...catalog.Capability) error {
+	if !hasCap(m, caps...) {
+		return apierr.New(apierr.Validation, "model %q does not support %s", m.D.Slug, what)
+	}
+	return nil
+}
+
+func (g *Gateway) requireReady(m core.Model) error {
+	if !g.Core.Ready(m) {
+		e := apierr.New(apierr.Unavailable, "model %q is not ready (phase %s%s)", m.D.Slug, m.D.Phase, offline(g, m))
+		e.RetryAfter = 5
+		return e
+	}
+	return nil
+}
+
+func offline(g *Gateway, m core.Model) string {
+	if m.N == nil || !g.Core.Online(m.N.ID) {
+		return ", node offline"
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------- options
+
+// MergeOptions merges request options for an endpoint kind and splits them
+// by placement. Request options that do not apply to the endpoint are
+// rejected; inherited defaults that do not apply are dropped.
+func (g *Gateway) MergeOptions(m core.Model, kind string, req options.Values) (map[options.Placement]options.Values, error) {
+	return mergeFor(m.D, m.N, kind, req)
+}
+
+func mergeFor(d *store.Deployment, n *store.Node, kind string, req options.Values) (map[options.Placement]options.Values, error) {
+	for name := range req {
+		if spec, ok := options.Lookup(d.Driver, name); ok && !slices.Contains(spec.Applies, kind) {
+			return nil, (&apierr.Error{Code: apierr.InvalidOption, Message: "option " + name + " does not apply to " + kind + " requests"}).
+				WithDetails(map[string]any{"option": name})
+		}
+	}
+	merged, err := options.MergeOptions(d.Driver, d.Template.Defaults, d.Defaults, req,
+		options.IntersectLimits(d.Template.Limits, d.Limits), core.NodeCeilings(n))
+	if err != nil {
+		return nil, core.OptionError("", err)
+	}
+	for name := range merged {
+		if spec, ok := options.Lookup(d.Driver, name); ok && !slices.Contains(spec.Applies, kind) {
+			delete(merged, name)
+		}
+	}
+	return options.ByPlacement(d.Driver, merged), nil
+}
+
+// ---------------------------------------------------------------- node calls
+
+// nodeErr reads a non-2xx node/backend response into an API error.
+func nodeErr(resp *http.Response) error {
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+	var body struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	_ = json.Unmarshal(b, &body)
+	msg := strings.TrimSpace(body.Error)
+	if len(msg) > 500 {
+		msg = msg[:500]
+	}
+	switch {
+	case resp.StatusCode == http.StatusRequestEntityTooLarge:
+		return apierr.New(apierr.PayloadTooLarge, "request too large for the node")
+	case resp.StatusCode == http.StatusServiceUnavailable, body.Code == "deployment_not_found", body.Code == "deployment_not_ready":
+		e := apierr.New(apierr.Unavailable, "model is not available on its node right now")
+		e.RetryAfter = 5
+		return e
+	case resp.StatusCode == http.StatusGatewayTimeout:
+		return apierr.New(apierr.UpstreamTimeout, "model backend timed out")
+	case resp.StatusCode == http.StatusTooManyRequests:
+		e := apierr.New(apierr.RateLimited, "model backend is busy")
+		e.RetryAfter = 2
+		return e
+	case resp.StatusCode == http.StatusBadRequest && msg != "":
+		return apierr.New(apierr.Validation, "backend rejected the request: %s", msg)
+	case msg != "" && resp.StatusCode < 500:
+		return apierr.New(apierr.UpstreamError, "backend error: %s", msg)
+	case msg != "":
+		return apierr.New(apierr.UpstreamError, "backend error (%d): %s", resp.StatusCode, msg)
+	}
+	return apierr.New(apierr.UpstreamError, "backend error (HTTP %d)", resp.StatusCode)
+}
+
+func (g *Gateway) post(ctx context.Context, m core.Model, path, contentType string, body io.Reader) (*http.Response, error) {
+	resp, err := g.Nodes.Do(ctx, nodeclient.Request{Node: m.N, DeploymentID: m.D.ID, Driver: m.D.Driver, Path: path, Body: body, ContentType: contentType})
+	if err != nil {
+		switch {
+		case errors.Is(err, nodeclient.ErrRevoked):
+			return nil, apierr.New(apierr.Unavailable, "node of model %q is revoked", m.D.Slug)
+		case ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return nil, apierr.New(apierr.UpstreamTimeout, "node did not answer in time")
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		}
+		g.Log.Warn("node request failed", "node", m.N.ID, "deployment", m.D.ID, "err", err)
+		e := apierr.New(apierr.Unavailable, "node of model %q is unreachable", m.D.Slug)
+		e.RetryAfter = 5
+		return nil, e
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, nodeErr(resp)
+	}
+	return resp, nil
+}
+
+// postJSON sends a JSON body to an ollama path.
+func (g *Gateway) postJSON(ctx context.Context, m core.Model, path string, body any) (*http.Response, error) {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return g.post(ctx, m, path, "application/json", bytes.NewReader(b))
+}
+
+// withTimeout derives the per-request context.
+func (g *Gateway) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if g.Cfg != nil && g.Cfg.InferenceTimeout > 0 {
+		return context.WithTimeout(ctx, g.Cfg.InferenceTimeout)
+	}
+	return context.WithCancel(ctx)
+}
+
+// record adds a usage sample.
+func (g *Gateway) record(p *authz.Principal, m core.Model, start time.Time, prompt, completion int64, failed bool) {
+	if g.Usage == nil || m.D == nil {
+		return
+	}
+	g.Usage.Add(p, m.D, time.Since(start), prompt, completion, failed)
+}

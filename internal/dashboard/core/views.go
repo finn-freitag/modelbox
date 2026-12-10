@@ -1,0 +1,258 @@
+package core
+
+import (
+	"context"
+	"time"
+
+	"github.com/finn-freitag/modelbox/internal/catalog"
+	"github.com/finn-freitag/modelbox/internal/catalog/options"
+	"github.com/finn-freitag/modelbox/internal/dashboard/apierr"
+	"github.com/finn-freitag/modelbox/internal/dashboard/authz"
+	"github.com/finn-freitag/modelbox/internal/dashboard/events"
+	"github.com/finn-freitag/modelbox/internal/dashboard/scheduler"
+	"github.com/finn-freitag/modelbox/internal/dashboard/store"
+)
+
+// DeploymentStatusView is the status part of DeploymentView.
+type DeploymentStatusView struct {
+	Phase           string    `json:"phase"`
+	ProgressBytes   int64     `json:"progress_bytes"`
+	TotalBytes      int64     `json:"total_bytes"`
+	Message         string    `json:"message"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	AppliedRevision int64     `json:"applied_revision"`
+}
+
+// DeploymentView is the API representation of a deployment.
+type DeploymentView struct {
+	ID             string               `json:"id"`
+	Slug           string               `json:"slug"`
+	Name           string               `json:"name"`
+	Description    string               `json:"description"`
+	TemplateID     *string              `json:"template_id"`
+	Custom         bool                 `json:"custom"`
+	Driver         string               `json:"driver"`
+	Capabilities   []catalog.Capability `json:"capabilities"`
+	MCPTools       []string             `json:"mcp_tools"`
+	ModelRef       catalog.ModelRef     `json:"model_ref"`
+	Requirements   catalog.Requirements `json:"requirements"`
+	Template       catalog.Template     `json:"template"`
+	NodeID         string               `json:"node_id"`
+	NodeName       string               `json:"node_name"`
+	NodeOnline     bool                 `json:"node_online"`
+	Defaults       options.Values       `json:"defaults"`
+	Limits         options.Limits       `json:"limits"`
+	AvailableToAll bool                 `json:"available_to_all"`
+	Grants         []string             `json:"grants"`
+	CreatedBy      *string              `json:"created_by"`
+	CreatedByEmail string               `json:"created_by_email"`
+	Revision       int64                `json:"revision"`
+	Status         DeploymentStatusView `json:"status"`
+	CanEdit        *bool                `json:"can_edit,omitempty"`
+	CreatedAt      time.Time            `json:"created_at"`
+	UpdatedAt      time.Time            `json:"updated_at"`
+}
+
+// DeploymentView converts a deployment; p (optional) fills can_edit.
+func (c *Core) DeploymentView(d *store.Deployment, p *authz.Principal) DeploymentView {
+	t := d.Template
+	v := DeploymentView{ID: d.ID, Slug: d.Slug, Name: d.Name, Description: t.Description, TemplateID: d.TemplateID, Custom: d.TemplateID == nil,
+		Driver: d.Driver, Capabilities: t.Capabilities, MCPTools: t.EffectiveMCPTools(), ModelRef: t.ModelRef, Requirements: t.Requirements,
+		Template: t, NodeID: d.NodeID, NodeName: d.NodeName, NodeOnline: c.Online(d.NodeID), Defaults: d.Defaults, Limits: d.Limits,
+		AvailableToAll: d.AvailableToAll, Grants: d.Grants, CreatedBy: d.CreatedBy, CreatedByEmail: d.CreatedByEmail, Revision: d.Revision,
+		Status: DeploymentStatusView{Phase: d.Phase, ProgressBytes: d.ProgressBytes, TotalBytes: d.TotalBytes, Message: d.StatusMessage,
+			UpdatedAt: d.StatusUpdatedAt, AppliedRevision: d.StatusRevision},
+		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
+	if v.Defaults == nil {
+		v.Defaults = options.Values{}
+	}
+	if v.Limits == nil {
+		v.Limits = options.Limits{}
+	}
+	if v.MCPTools == nil {
+		v.MCPTools = []string{}
+	}
+	if p != nil {
+		e := p.CanEditDeployment(DeploymentRef(d))
+		v.CanEdit = &e
+	}
+	return v
+}
+
+// NodeView is the API representation of a node.
+type NodeView struct {
+	ID              string              `json:"id"`
+	Name            string              `json:"name"`
+	Hostname        string              `json:"hostname"`
+	AdvertiseURL    string              `json:"advertise_url"`
+	AgentVersion    string              `json:"agent_version"`
+	Online          bool                `json:"online"`
+	Revoked         bool                `json:"revoked"`
+	ConnectedAt     *time.Time          `json:"connected_at"`
+	LastSeenAt      *time.Time          `json:"last_seen_at"`
+	CertNotAfter    *time.Time          `json:"cert_not_after"`
+	Hardware        store.Hardware      `json:"hardware"`
+	Drivers         []store.DriverInfo  `json:"drivers"`
+	Ceilings        store.Limits        `json:"ceilings"`
+	Limits          store.Limits        `json:"limits"`
+	Usage           store.NodeUsage     `json:"usage"`
+	LoadedModels    []store.LoadedModel `json:"loaded_models"`
+	Capacity        scheduler.Resources `json:"capacity"`
+	Reserved        scheduler.Resources `json:"reserved"`
+	DeploymentCount int                 `json:"deployment_count"`
+	Revision        int64               `json:"revision"`
+	CreatedAt       time.Time           `json:"created_at"`
+}
+
+// NodeView converts a node; deps are its deployments.
+func (c *Core) NodeView(n *store.Node, deps []*store.Deployment) NodeView {
+	return NodeView{ID: n.ID, Name: n.Name, Hostname: n.Hostname, AdvertiseURL: n.AdvertiseURL, AgentVersion: n.AgentVersion,
+		Online: c.Online(n.ID), Revoked: n.Revoked(), ConnectedAt: n.ConnectedAt, LastSeenAt: n.LastSeenAt, CertNotAfter: n.CertNotAfter,
+		Hardware: n.Hardware, Drivers: n.Drivers, Ceilings: n.Ceilings, Limits: n.Limits, Usage: n.Usage, LoadedModels: n.LoadedModels,
+		Capacity: NodeCapacity(n), Reserved: NodeReserved(deps), DeploymentCount: len(deps), Revision: n.Revision, CreatedAt: n.CreatedAt}
+}
+
+// ---------------------------------------------------------------- models (inference)
+
+// ModelInfo is the native API view of a usable model.
+type ModelInfo struct {
+	ID           string               `json:"id"`
+	Slug         string               `json:"slug"`
+	Name         string               `json:"name"`
+	Description  string               `json:"description"`
+	TemplateID   *string              `json:"template_id"`
+	Driver       string               `json:"driver"`
+	Capabilities []catalog.Capability `json:"capabilities"`
+	MCPTools     []string             `json:"mcp_tools"`
+	Ready        bool                 `json:"ready"`
+	Phase        string               `json:"phase"`
+	Defaults     options.Values       `json:"defaults"`
+	Limits       options.Limits       `json:"limits"`
+	SystemPrompt string               `json:"system_prompt,omitempty"`
+	License      string               `json:"license"`
+	Endpoints    map[string]string    `json:"endpoints"`
+	CreatedAt    time.Time            `json:"-"`
+}
+
+// Model is a resolved, usable deployment together with its node.
+type Model struct {
+	D *store.Deployment
+	N *store.Node
+}
+
+// Ready reports whether inference can be routed.
+func (c *Core) Ready(m Model) bool {
+	return m.D.Phase == store.PhaseReady && !m.D.Deleting && m.N != nil && !m.N.Revoked() && c.Online(m.N.ID)
+}
+
+// EffectiveDefaults are template+deployment defaults (clamped).
+func (c *Core) EffectiveDefaults(m Model) options.Values { return c.effectiveDefaults(m.D, m.N) }
+
+// EffectiveLimits are template ∩ deployment limits ∩ node ceilings.
+func (c *Core) EffectiveLimits(m Model) options.Limits {
+	return options.IntersectLimits(m.D.Template.Limits, m.D.Limits, NodeCeilings(m.N))
+}
+
+// ModelInfo builds the native API view.
+func (c *Core) ModelInfo(m Model) ModelInfo {
+	d := m.D
+	t := d.Template
+	mi := ModelInfo{ID: d.ID, Slug: d.Slug, Name: d.Name, Description: t.Description, TemplateID: d.TemplateID, Driver: d.Driver,
+		Capabilities: t.Capabilities, MCPTools: t.EffectiveMCPTools(), Ready: c.Ready(m), Phase: d.Phase,
+		Defaults: c.EffectiveDefaults(m), Limits: c.EffectiveLimits(m), SystemPrompt: t.SystemPrompt, License: t.License,
+		Endpoints: map[string]string{"native": "/api/v1/models/" + d.Slug, "openai_model": d.Slug, "mcp": "/mcp/" + d.Slug}, CreatedAt: d.CreatedAt}
+	if mi.Limits == nil {
+		mi.Limits = options.Limits{}
+	}
+	if mi.MCPTools == nil {
+		mi.MCPTools = []string{}
+	}
+	return mi
+}
+
+// OptionsSchema returns the JSON Schema of a model's options.
+func (c *Core) OptionsSchema(m Model) map[string]any {
+	s, err := options.JSONSchema(m.D.Driver, c.EffectiveDefaults(m), c.EffectiveLimits(m))
+	if err != nil {
+		return map[string]any{"type": "object"}
+	}
+	return s
+}
+
+// ResolveModel returns the deployment with slug if p may use it on surface s.
+// Inaccessible and unknown slugs both yield not_found.
+func (c *Core) ResolveModel(ctx context.Context, p *authz.Principal, s authz.Surface, slug string) (Model, error) {
+	if !p.AllowSurface(s) {
+		return Model{}, apierr.New(apierr.Forbidden, "this credential cannot be used here (missing scope)")
+	}
+	if !catalog.ValidID(slug) {
+		return Model{}, apierr.New(apierr.NotFound, "model %q not found", slug)
+	}
+	d, err := c.Store.Q().GetDeploymentBySlug(ctx, slug)
+	if err != nil || d.Deleting || !p.CanUseModel(DeploymentRef(d)) {
+		if err != nil && err != apierr.ErrNotFound {
+			return Model{}, err
+		}
+		return Model{}, apierr.New(apierr.NotFound, "model %q not found", slug)
+	}
+	n, err := c.Store.Q().GetNode(ctx, d.NodeID)
+	if err != nil {
+		return Model{}, err
+	}
+	return Model{D: d, N: n}, nil
+}
+
+// AccessibleModels lists deployments p may use on surface s.
+func (c *Core) AccessibleModels(ctx context.Context, p *authz.Principal, s authz.Surface) ([]Model, error) {
+	if !p.AllowSurface(s) {
+		return nil, apierr.New(apierr.Forbidden, "this credential cannot be used here (missing scope)")
+	}
+	deps, err := c.Store.Q().ListDeployments(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := c.Store.Q().ListNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]*store.Node{}
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+	var out []Model
+	for _, d := range deps {
+		if !d.Deleting && p.CanUseModel(DeploymentRef(d)) {
+			out = append(out, Model{D: d, N: byID[d.NodeID]})
+		}
+	}
+	return out, nil
+}
+
+// CatalogEntry is a template with source info.
+type CatalogEntry struct {
+	catalog.Template
+	Source          string `json:"source"`
+	DeploymentCount int    `json:"deployment_count"`
+}
+
+// CatalogView returns the merged catalog for installers.
+func (c *Core) CatalogView(ctx context.Context, a Actor) ([]CatalogEntry, error) {
+	if !a.P.Can(authz.PermCatalogRead) {
+		return nil, forbidden()
+	}
+	counts, err := c.Store.Q().CountTemplateDeployments(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []CatalogEntry{}
+	for _, t := range c.Catalog.Catalog().Templates {
+		out = append(out, CatalogEntry{Template: t, Source: c.Catalog.Origin(t.ID), DeploymentCount: counts[t.ID]})
+	}
+	return out, nil
+}
+
+// PublishCatalog notifies installers that the catalog was reloaded.
+func (c *Core) PublishCatalog() {
+	c.Events.Publish(events.Event{Type: "catalog", Data: map[string]any{"generated_at": c.Catalog.Catalog().GeneratedAt},
+		Visible: func(p *authz.Principal) bool { return p.Can(authz.PermCatalogRead) }})
+}
