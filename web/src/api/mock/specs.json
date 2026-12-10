@@ -1,0 +1,451 @@
+{
+ "ollama": [
+  {
+   "name": "num_ctx",
+   "description": "Context window size in tokens. Larger values need more RAM/VRAM. Backend default depends on server config and VRAM.",
+   "type": "integer",
+   "min": 128.0,
+   "max": 2097152.0,
+   "loadTime": true,
+   "applies": "allLLM"
+  },
+  {
+   "name": "num_batch",
+   "description": "Prompt processing batch size.",
+   "type": "integer",
+   "min": 1.0,
+   "max": 65536.0,
+   "default": 512,
+   "loadTime": true,
+   "applies": "allLLM"
+  },
+  {
+   "name": "num_gpu",
+   "description": "Number of layers offloaded to the GPU; 0 = CPU only, -1 or unset = automatic.",
+   "type": "integer",
+   "min": -1.0,
+   "max": 1024.0,
+   "unlimited": [
+    -1
+   ],
+   "loadTime": true,
+   "applies": "allLLM"
+  },
+  {
+   "name": "main_gpu",
+   "description": "Index of the GPU used for small tensors when splitting across GPUs.",
+   "type": "integer",
+   "min": 0.0,
+   "max": 64.0,
+   "default": 0,
+   "loadTime": true,
+   "applies": "allLLM"
+  },
+  {
+   "name": "use_mmap",
+   "description": "Memory-map the model file instead of reading it into RAM.",
+   "type": "boolean",
+   "loadTime": true,
+   "applies": "allLLM"
+  },
+  {
+   "name": "num_thread",
+   "description": "CPU threads used for computation; 0 = automatic (physical cores). Capped by the node's CPU thread limit.",
+   "type": "integer",
+   "min": 0.0,
+   "max": 1024.0,
+   "default": 0,
+   "unlimited": [
+    0
+   ],
+   "loadTime": true,
+   "applies": "allLLM"
+  },
+  {
+   "name": "num_predict",
+   "description": "Maximum number of tokens to generate; -1 = unlimited, -2 = fill the context.",
+   "type": "integer",
+   "min": -2.0,
+   "max": 1048576.0,
+   "default": -1,
+   "unlimited": [
+    -1,
+    -2
+   ],
+   "applies": "textGen"
+  },
+  {
+   "name": "num_keep",
+   "description": "Number of prompt tokens kept when the context is shifted; -1 = all.",
+   "type": "integer",
+   "min": -1.0,
+   "max": 1048576.0,
+   "applies": "textGen"
+  },
+  {
+   "name": "temperature",
+   "description": "Sampling temperature; higher is more creative, 0 is (almost) deterministic.",
+   "type": "number",
+   "min": 0.0,
+   "max": 5.0,
+   "default": 0.8,
+   "applies": "textGen"
+  },
+  {
+   "name": "top_k",
+   "description": "Sample only from the k most likely tokens; 0 disables.",
+   "type": "integer",
+   "min": 0.0,
+   "max": 10000.0,
+   "default": 40,
+   "applies": "textGen"
+  },
+  {
+   "name": "top_p",
+   "description": "Nucleus sampling: sample from the smallest token set whose probability exceeds p.",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.9,
+   "applies": "textGen"
+  },
+  {
+   "name": "min_p",
+   "description": "Minimum token probability relative to the most likely token.",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "applies": "textGen"
+  },
+  {
+   "name": "typical_p",
+   "description": "Locally typical sampling; 1.0 disables (deprecated by ollama, still accepted).",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 1.0,
+   "applies": "textGen"
+  },
+  {
+   "name": "repeat_last_n",
+   "description": "How many recent tokens are considered for repetition penalties; 0 = off, -1 = num_ctx.",
+   "type": "integer",
+   "min": -1.0,
+   "max": 1048576.0,
+   "default": 64,
+   "applies": "textGen"
+  },
+  {
+   "name": "repeat_penalty",
+   "description": "Penalty for repeated tokens; 1.0 = off.",
+   "type": "number",
+   "min": 0.0,
+   "max": 10.0,
+   "default": 1.0,
+   "applies": "textGen"
+  },
+  {
+   "name": "presence_penalty",
+   "description": "Penalty for tokens that already appeared.",
+   "type": "number",
+   "min": -2.0,
+   "max": 2.0,
+   "default": 0.0,
+   "applies": "textGen"
+  },
+  {
+   "name": "frequency_penalty",
+   "description": "Penalty proportional to how often a token appeared.",
+   "type": "number",
+   "min": -2.0,
+   "max": 2.0,
+   "default": 0.0,
+   "applies": "textGen"
+  },
+  {
+   "name": "seed",
+   "description": "Random seed; a fixed seed makes output reproducible. Unset or -1 = random.",
+   "type": "integer",
+   "min": -1.0,
+   "max": 2147483647.0,
+   "applies": "textGen"
+  },
+  {
+   "name": "stop",
+   "description": "Stop sequences (string or list of strings, max 16).",
+   "type": "string_list",
+   "maxLen": 16,
+   "maxItemLen": 256,
+   "applies": "textGen"
+  },
+  {
+   "name": "mirostat",
+   "description": "Mirostat sampling: 0 = off, 1 = Mirostat, 2 = Mirostat 2.0.",
+   "type": "integer",
+   "min": 0.0,
+   "max": 2.0,
+   "default": 0,
+   "applies": "textGen"
+  },
+  {
+   "name": "mirostat_tau",
+   "description": "Mirostat target entropy (coherence vs. diversity).",
+   "type": "number",
+   "min": 0.0,
+   "max": 20.0,
+   "default": 5.0,
+   "applies": "textGen"
+  },
+  {
+   "name": "mirostat_eta",
+   "description": "Mirostat learning rate.",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.1,
+   "applies": "textGen"
+  },
+  {
+   "name": "keep_alive",
+   "description": "How long the model stays loaded after the request: duration string (\"30m\") or seconds; negative = forever, 0 = unload now.",
+   "type": "duration",
+   "default": "5m",
+   "applies": "allLLM"
+  },
+  {
+   "name": "think",
+   "description": "Enable thinking for reasoning models: true/false or effort \"low\"/\"medium\"/\"high\".",
+   "type": "bool_or_enum",
+   "enum": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "applies": "textGen"
+  },
+  {
+   "name": "format",
+   "description": "Structured output: \"json\" or a JSON Schema object.",
+   "type": "json",
+   "maxLen": 65536,
+   "applies": "textGen"
+  },
+  {
+   "name": "raw",
+   "description": "Bypass the prompt template (generate only).",
+   "type": "boolean",
+   "default": false,
+   "applies": "[]string{ApplyGenerate}"
+  },
+  {
+   "name": "truncate",
+   "description": "Truncate inputs that exceed the context instead of failing (embed only).",
+   "type": "boolean",
+   "default": true,
+   "applies": "[]string{ApplyEmbed}"
+  },
+  {
+   "name": "dimensions",
+   "description": "Number of embedding dimensions to return, for models that support it (embed only).",
+   "type": "integer",
+   "min": 1.0,
+   "max": 65536.0,
+   "applies": "[]string{ApplyEmbed}"
+  },
+  {
+   "name": "logprobs",
+   "description": "Return log probabilities of generated tokens.",
+   "type": "boolean",
+   "default": false,
+   "applies": "textGen"
+  },
+  {
+   "name": "top_logprobs",
+   "description": "Number of most likely alternatives returned per token when logprobs is enabled.",
+   "type": "integer",
+   "min": 0.0,
+   "max": 20.0,
+   "applies": "textGen"
+  }
+ ],
+ "whispercpp": [
+  {
+   "name": "language",
+   "description": "Spoken language as ISO 639-1 code, or \"auto\" to detect it.",
+   "type": "string",
+   "default": "en",
+   "pattern": "^(auto|[a-z]{2,3})$",
+   "applies": "whisperA"
+  },
+  {
+   "name": "detect_language",
+   "description": "Only detect the language and return it, without transcribing.",
+   "type": "boolean",
+   "default": false,
+   "applies": "whisperA"
+  },
+  {
+   "name": "translate",
+   "description": "Translate the transcription to English.",
+   "type": "boolean",
+   "default": false,
+   "applies": "whisperA"
+  },
+  {
+   "name": "temperature",
+   "description": "Initial decoding temperature.",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "applies": "whisperA"
+  },
+  {
+   "name": "temperature_inc",
+   "description": "Temperature increment used for fallback decoding.",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.2,
+   "applies": "whisperA"
+  },
+  {
+   "name": "prompt",
+   "description": "Initial prompt (vocabulary, spelling, style hints).",
+   "type": "string",
+   "maxLen": 4096,
+   "applies": "whisperA"
+  },
+  {
+   "name": "carry_initial_prompt",
+   "description": "Keep the initial prompt for every decoding window.",
+   "type": "boolean",
+   "default": false,
+   "applies": "whisperA"
+  },
+  {
+   "name": "response_format",
+   "description": "Output format.",
+   "type": "enum",
+   "default": "json",
+   "enum": [
+    "json",
+    "text",
+    "srt",
+    "vtt",
+    "verbose_json"
+   ],
+   "applies": "whisperA"
+  },
+  {
+   "name": "beam_size",
+   "description": "Beam search width; -1 = greedy decoding.",
+   "type": "integer",
+   "min": -1.0,
+   "max": 16.0,
+   "applies": "whisperA"
+  },
+  {
+   "name": "best_of",
+   "description": "Number of candidates when sampling with non-zero temperature.",
+   "type": "integer",
+   "min": 1.0,
+   "max": 16.0,
+   "applies": "whisperA"
+  },
+  {
+   "name": "offset_t",
+   "description": "Start offset into the audio in milliseconds.",
+   "type": "integer",
+   "min": 0.0,
+   "max": 86400000.0,
+   "default": 0,
+   "applies": "whisperA"
+  },
+  {
+   "name": "duration",
+   "description": "Duration of audio to process in milliseconds; 0 = all.",
+   "type": "integer",
+   "min": 0.0,
+   "max": 86400000.0,
+   "default": 0,
+   "applies": "whisperA"
+  },
+  {
+   "name": "max_context",
+   "description": "Maximum number of text context tokens to keep; -1 = model default.",
+   "type": "integer",
+   "min": -1.0,
+   "max": 16384.0,
+   "default": -1,
+   "applies": "whisperA"
+  },
+  {
+   "name": "max_len",
+   "description": "Maximum segment length in characters; 0 = no limit.",
+   "type": "integer",
+   "min": 0.0,
+   "max": 10000.0,
+   "default": 0,
+   "applies": "whisperA"
+  },
+  {
+   "name": "split_on_word",
+   "description": "Split segments on word boundaries instead of tokens.",
+   "type": "boolean",
+   "default": false,
+   "applies": "whisperA"
+  },
+  {
+   "name": "audio_ctx",
+   "description": "Audio context size; 0 = full. Smaller is faster but less accurate.",
+   "type": "integer",
+   "min": 0.0,
+   "max": 1500.0,
+   "default": 0,
+   "applies": "whisperA"
+  },
+  {
+   "name": "word_thold",
+   "description": "Word timestamp probability threshold.",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.01,
+   "applies": "whisperA"
+  },
+  {
+   "name": "entropy_thold",
+   "description": "Entropy threshold for decoder fallback.",
+   "type": "number",
+   "min": 0.0,
+   "max": 10.0,
+   "default": 2.4,
+   "applies": "whisperA"
+  },
+  {
+   "name": "logprob_thold",
+   "description": "Log probability threshold for decoder fallback.",
+   "type": "number",
+   "min": -10.0,
+   "max": 0.0,
+   "default": -1.0,
+   "applies": "whisperA"
+  },
+  {
+   "name": "no_timestamps",
+   "description": "Do not compute timestamps.",
+   "type": "boolean",
+   "default": false,
+   "applies": "whisperA"
+  },
+  {
+   "name": "suppress_non_speech",
+   "description": "Suppress non-speech tokens (e.g. [music]).",
+   "type": "boolean",
+   "default": false,
+   "applies": "whisperA"
+  }
+ ]
+}
