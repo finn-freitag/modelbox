@@ -201,7 +201,7 @@ paths:
     get:
       tags: [users]
       operationId: listUsers
-      summary: List users (admin). Installers get a reduced list (id, email, name) for grant pickers.
+      summary: List users (admin). Installers get a reduced list of enabled users (only id, email, name) for grant pickers.
       responses:
         "200":
           description: Users.
@@ -410,6 +410,26 @@ paths:
                     properties:
                       options_schema:
                         $ref: "#/components/schemas/OptionsSchema"
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/catalog/drivers/{driver}/schema:
+    parameters:
+      - name: driver
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/Driver" }
+    get:
+      tags: [catalog]
+      operationId: getDriverSchema
+      summary: Driver-level option JSON Schema (no template defaults/limits), e.g. for the custom-model form. Installer or admin.
+      responses:
+        "200":
+          description: Option schema.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OptionsSchema" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -818,7 +838,7 @@ paths:
         | event | data | who receives it |
         |---|---|---|
         | `hello` | `{}` (sent once after connect) | everyone |
-        | `deployment` | `Deployment` (full object, also for progress updates, throttled to ~2/s per deployment) | users who can see the deployment |
+        | `deployment` | full `Deployment` object (same shape as `GET /deployments/{id}`, without `can_edit`; lowercase `status.phase`), also for progress updates | users who can see the deployment |
         | `deployment.deleted` | `{"id": "<uuid>"}` | users who could see it |
         | `node` | `Node` | installers, admins |
         | `node.deleted` | `{"id": "<uuid>"}` | installers, admins |
@@ -1563,13 +1583,19 @@ components:
         new_password: { type: string, minLength: 12, maxLength: 1024 }
     User:
       type: object
-      required: [id, email, name, role, disabled, created_at]
+      required: [id, email, name, role, disabled, must_change_password, created_at]
       properties:
         id: { type: string, format: uuid }
         email: { type: string }
         name: { type: string }
         role: { $ref: "#/components/schemas/Role" }
         disabled: { type: boolean }
+        must_change_password:
+          type: boolean
+          description: |
+            True for the bootstrap admin with a generated password and after an admin password reset. While true, a
+            session may only use `GET /auth/me`, `POST /auth/logout` and `POST /auth/change-password` (others: 403
+            with `details.must_change_password: true`).
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         last_login_at: { type: [string, "null"], format: date-time }
@@ -1596,9 +1622,10 @@ components:
              settings.manage, audit.read, usage.read_all, catalog.reload]
     Me:
       type: object
-      required: [user, permissions, settings, auth]
+      required: [user, permissions, settings, auth, must_change_password]
       properties:
         user: { $ref: "#/components/schemas/User" }
+        must_change_password: { type: boolean, description: Same as `user.must_change_password`. }
         permissions:
           type: array
           items: { $ref: "#/components/schemas/Permission" }
