@@ -1,0 +1,21 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: whisper-tiny
+name: "Whisper tiny (q5_1)"
+vendor: "OpenAI (ggml conversion by whisper.cpp)"
+description: >-
+  Smallest multilingual Whisper model (39M parameters, 5-bit quantized, 32 MB). OpenAI Whisper speech
+  recognition, run by whisper.cpp. Transcribes and translates speech in about 100 languages in real
+  time on any CPU, but makes many mistakes on names, accents and noisy recordings. Intended for CI and
+  quick drafts.
+license: MIT
+license_url: https://github.com/openai/whisper/blob/main/LICENSE
+capabilities: [stt]
+driver: whispercpp
+# download size: 32152673 bytes; HF repo ggerganov/whisper.cpp pinned to commit 5359861c739e
+model_ref:
+  url: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin
+  sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7"
+  filename: ggml-tiny-q5_1.bin
+requirements: { ram: 400M, disk: 50M, vram: 0, prefers_gpu: false }
+defaults: { language: auto, temperature: 0 }
+tags: [stt, tiny, ci, multilingual]

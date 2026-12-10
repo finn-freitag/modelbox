@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: all-minilm-22m
+name: "all-MiniLM-L6-v2"
+vendor: "sentence-transformers"
+description: >-
+  Classic 22M-parameter sentence embedding model (384 dimensions, 512-token inputs, English). Very
+  fast and only 46 MB, so it is the default embedding model for CI and quick experiments; retrieval
+  quality is clearly below the larger models, and long texts must be chunked.
+license: Apache-2.0
+license_url: https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+capabilities: [embeddings]
+driver: ollama
+# download size: 45960589 bytes
+model_ref: { name: "all-minilm:22m", digest: "sha256:1b226e2802dbb772b5fc32a58f103ca1804ef7501331012de126ab22f67475ef" }
+requirements: { ram: 256M, disk: 50M, vram: 0, prefers_gpu: false }
+defaults: { keep_alive: 30m }
+limits: { num_ctx: { max: 512 } }
+tags: [embeddings, tiny, ci]

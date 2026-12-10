@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: granite3.3-8b
+name: "Granite 3.3 8B Instruct"
+vendor: "IBM"
+description: >-
+  IBM Granite 3.3 8B (128K context) with tool calling and optional reasoning. Dependable enterprise-
+  oriented text model for summarizing reports, drafting replies and RAG over company documents in
+  twelve languages. Best on an 8 GB GPU, usable on CPU.
+license: Apache-2.0
+license_url: https://huggingface.co/ibm-granite/granite-3.3-8b-instruct
+capabilities: [chat, tools]
+driver: ollama
+# download size: 4942891236 bytes
+model_ref: { name: "granite3.3:8b", digest: "sha256:fd429f23b90980ed1bef53b990894e7b0199331f6ae90c5650240a7d5b70f1f7" }
+requirements: { ram: 7G, disk: 5G, vram: 0, prefers_gpu: true }
+defaults: { num_ctx: 8192, temperature: 0.7, keep_alive: 30m }
+limits: { num_ctx: { max: 131072 } }
+tags: [office, multilingual, gpu-recommended]

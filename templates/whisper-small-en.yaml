@@ -1,0 +1,20 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: whisper-small-en
+name: "Whisper small.en (q8_0)"
+vendor: "OpenAI (ggml conversion by whisper.cpp)"
+description: >-
+  English-only Whisper small (244M parameters, 8-bit quantized, 264 MB). OpenAI Whisper speech
+  recognition, run by whisper.cpp. Good English meeting and dictation transcripts on a CPU.
+license: MIT
+license_url: https://github.com/openai/whisper/blob/main/LICENSE
+capabilities: [stt]
+driver: whispercpp
+# download size: 264477561 bytes; HF repo ggerganov/whisper.cpp pinned to commit 5359861c739e
+model_ref:
+  url: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q8_0.bin
+  sha256: "67a179f608ea6114bd3fdb9060e762b588a3fb3bd00c4387971be4d177958067"
+  filename: ggml-small.en-q8_0.bin
+requirements: { ram: 1G, disk: 300M, vram: 0, prefers_gpu: false }
+defaults: { language: en, temperature: 0 }
+limits: { language: { fixed: true } }
+tags: [stt, office, cpu-ok]

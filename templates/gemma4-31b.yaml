@@ -1,0 +1,22 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: gemma4-31b
+name: "Gemma 4 31B"
+vendor: "Google"
+description: >-
+  Largest dense Gemma 4 model (31B, 256K context). Gemma 4 is Google's open multimodal model family
+  (text and image input, 35+ languages out of the box and pre-trained on 140+, native function
+  calling, optional thinking mode), released under Apache-2.0. Best quality in the catalog for
+  demanding drafting, analysis of long reports and nuanced translation, but it needs a 24 GB+ GPU (or
+  a lot of patience on CPU).
+license: Apache-2.0
+license_url: https://huggingface.co/google/gemma-4-31B-it
+capabilities: [chat, vision, tools]
+driver: ollama
+# Tag is an Ollama manifest list (llama.cpp + MLX children); this digest is the
+# llama.cpp (GGUF) child that Linux nodes pull and that /api/tags reports.
+# download size: 20385457992 bytes
+model_ref: { name: "gemma4:31b", digest: "sha256:17ba34c06c801ba22f6047bab21ced9429c6d43e0e42ecf339b0f3e5a61e8d97" }
+requirements: { ram: 24G, disk: 21G, vram: 0, prefers_gpu: true }
+defaults: { num_ctx: 8192, temperature: 1.0, keep_alive: 15m }
+limits: { num_ctx: { max: 262144 } }
+tags: [office, multilingual, vision, large, gpu-recommended]

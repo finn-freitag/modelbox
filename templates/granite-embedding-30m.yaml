@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: granite-embedding-30m
+name: "Granite Embedding 30M (English)"
+vendor: "IBM"
+description: >-
+  IBM's 30M-parameter English embedding model (384 dimensions, 512-token inputs), trained on
+  permissively licensed data with enterprise use in mind. Tiny and fast; a good CPU option for English
+  document search and for CI.
+license: Apache-2.0
+license_url: https://huggingface.co/ibm-granite/granite-embedding-30m-english
+capabilities: [embeddings]
+driver: ollama
+# download size: 62534468 bytes
+model_ref: { name: "granite-embedding:30m", digest: "sha256:eb4c533ba6f7983afdc681a327251a34667340567bb160adfde1a3e07c468ec7" }
+requirements: { ram: 256M, disk: 100M, vram: 0, prefers_gpu: false }
+defaults: { keep_alive: 30m }
+limits: { num_ctx: { max: 512 } }
+tags: [embeddings, tiny, ci]

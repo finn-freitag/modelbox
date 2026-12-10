@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: mistral-small3.2-24b
+name: "Mistral Small 3.2 24B"
+vendor: "Mistral AI"
+description: >-
+  Mistral Small 3.2 (24B, 128K context) with image input and tool calling. Very good instruction
+  following and European-language quality, well suited for a team assistant that drafts, summarizes
+  and translates business documents and reads scanned pages. Needs a 24 GB GPU for comfortable speed.
+license: Apache-2.0
+license_url: https://huggingface.co/mistralai/Mistral-Small-3.2-24B-Instruct-2506
+capabilities: [chat, vision, tools]
+driver: ollama
+# download size: 15177384294 bytes
+model_ref: { name: "mistral-small3.2:24b", digest: "sha256:5a408ab55df5c1b5cf46533c368813b30bf9e4d8fc39263bf2a3338cfa3b895b" }
+requirements: { ram: 19G, disk: 16G, vram: 0, prefers_gpu: true }
+defaults: { num_ctx: 8192, temperature: 0.15, keep_alive: 15m }
+limits: { num_ctx: { max: 131072 } }
+tags: [office, multilingual, vision, large, gpu-recommended]

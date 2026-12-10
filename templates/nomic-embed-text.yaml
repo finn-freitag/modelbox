@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: nomic-embed-text
+name: "nomic-embed-text v1.5"
+vendor: "Nomic AI"
+description: >-
+  Small and fast English-focused embedding model (137M parameters, 768 dimensions, Matryoshka, up to
+  8K tokens). Good default for English document search on CPU. For best results prefix inputs with
+  'search_query: ' or 'search_document: ' as described on the model card.
+license: Apache-2.0
+license_url: https://huggingface.co/nomic-ai/nomic-embed-text-v1.5
+capabilities: [embeddings]
+driver: ollama
+# download size: 274302030 bytes
+model_ref: { name: "nomic-embed-text:latest", digest: "sha256:0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f" }
+requirements: { ram: 1G, disk: 300M, vram: 0, prefers_gpu: false }
+defaults: { keep_alive: 30m }
+limits: { num_ctx: { max: 8192 } }
+tags: [embeddings, small, ci]

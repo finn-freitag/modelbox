@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: phi4-mini
+name: "Phi-4-mini 3.8B"
+vendor: "Microsoft"
+description: >-
+  Microsoft Phi-4-mini (3.8B, 128K context) with function calling. Strong reasoning and math for its
+  size and good at structured English output such as bullet summaries, tables and short reports;
+  weaker in other languages. Runs well on CPU-only office machines.
+license: MIT
+license_url: https://huggingface.co/microsoft/Phi-4-mini-instruct/blob/main/LICENSE
+capabilities: [chat, tools]
+driver: ollama
+# download size: 2491876363 bytes
+model_ref: { name: "phi4-mini:3.8b", digest: "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753" }
+requirements: { ram: 4G, disk: 3G, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 8192, temperature: 0.7, keep_alive: 30m }
+limits: { num_ctx: { max: 131072 } }
+tags: [office, cpu-ok]

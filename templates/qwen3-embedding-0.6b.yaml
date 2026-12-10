@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: qwen3-embedding-0.6b
+name: "Qwen3 Embedding 0.6B"
+vendor: "Alibaba Qwen"
+description: >-
+  Recommended default embedding model: Qwen3-Embedding 0.6B produces 1024-dimensional vectors, handles
+  100+ languages and long inputs (32K tokens), and ranks highly on multilingual retrieval benchmarks
+  for its size. Use it for semantic document search and RAG over mixed-language company files.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B
+capabilities: [embeddings]
+driver: ollama
+# download size: 639150592 bytes
+model_ref: { name: "qwen3-embedding:0.6b", digest: "sha256:ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d" }
+requirements: { ram: 1500M, disk: 700M, vram: 0, prefers_gpu: false }
+defaults: { keep_alive: 30m }
+limits: { num_ctx: { max: 32768 } }
+tags: [office, multilingual, embeddings, recommended]

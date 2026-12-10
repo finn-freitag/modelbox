@@ -1,0 +1,22 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: gemma4-12b
+name: "Gemma 4 12B"
+vendor: "Google"
+description: >-
+  Mid-size Gemma 4 model (12B, 256K context) for a 12-16 GB GPU. Gemma 4 is Google's open multimodal
+  model family (text and image input, 35+ languages out of the box and pre-trained on 140+, native
+  function calling, optional thinking mode), released under Apache-2.0. Clearly better than E4B at
+  longer reasoning, structured writing, careful translation and multi-step tool use, while still
+  fitting on a single consumer GPU. Runs on CPU only slowly.
+license: Apache-2.0
+license_url: https://huggingface.co/google/gemma-4-12B-it
+capabilities: [chat, vision, tools]
+driver: ollama
+# Tag is an Ollama manifest list (llama.cpp + MLX children); this digest is the
+# llama.cpp (GGUF) child that Linux nodes pull and that /api/tags reports.
+# download size: 8021618699 bytes
+model_ref: { name: "gemma4:12b", digest: "sha256:6114515d63c17436a7c0417d82820ac65ad643e2806c5a3c89cb62846436ed0b" }
+requirements: { ram: 11G, disk: 9G, vram: 0, prefers_gpu: true }
+defaults: { num_ctx: 8192, temperature: 1.0, keep_alive: 30m }
+limits: { num_ctx: { max: 262144 } }
+tags: [office, multilingual, vision, gpu-recommended]

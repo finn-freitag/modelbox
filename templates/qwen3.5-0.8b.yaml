@@ -1,0 +1,21 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: qwen3.5-0.8b
+name: "Qwen3.5 0.8B"
+vendor: "Alibaba Qwen"
+description: >-
+  The smallest vision-capable model in the Ollama library: Qwen3.5 0.8B (256K context) accepts images
+  and supports tool calling and thinking. Good for CI of image features and for quick image captions
+  or reading short labels on weak hardware; too small for reliable document understanding or serious
+  writing.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE
+capabilities: [chat, vision, tools]
+driver: ollama
+# Tag is an Ollama manifest list (llama.cpp + MLX children); this digest is the
+# llama.cpp (GGUF) child that Linux nodes pull and that /api/tags reports.
+# download size: 1322069043 bytes
+model_ref: { name: "qwen3.5:0.8b", digest: "sha256:de63045f29755d4721c09d54c9b45c2dadb644f4fd7d604d4cac90d96049971c" }
+requirements: { ram: 2500M, disk: 1500M, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 8192, temperature: 1.0, keep_alive: 10m }
+limits: { num_ctx: { max: 262144 } }
+tags: [tiny, ci, vision, multilingual, thinking]

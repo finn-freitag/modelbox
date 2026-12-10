@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: qwen2.5-0.5b
+name: "Qwen2.5 0.5B Instruct"
+vendor: "Alibaba Qwen"
+description: >-
+  Small Qwen2.5 instruct model (0.5B, 32K context). Fast on any CPU and handy for CI, autocomplete-
+  style helpers or trivial rewriting tasks; answers are often shallow or wrong, so do not use it for
+  anything important.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/LICENSE
+capabilities: [chat, tools]
+driver: ollama
+# download size: 397820829 bytes
+model_ref: { name: "qwen2.5:0.5b", digest: "sha256:a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67" }
+requirements: { ram: 1G, disk: 500M, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 2048, temperature: 0.7, keep_alive: 10m }
+limits: { num_ctx: { max: 32768 } }
+tags: [tiny, ci, multilingual]

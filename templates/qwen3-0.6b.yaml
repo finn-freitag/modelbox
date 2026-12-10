@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: qwen3-0.6b
+name: "Qwen3 0.6B"
+vendor: "Alibaba Qwen"
+description: >-
+  Very small Qwen3 model (0.6B, 40K context) with thinking mode and tool calling. Too weak for real
+  office work, but it is the smallest model in the catalog that exercises tool calls and reasoning
+  output, which makes it ideal for CI and for testing integrations on low-end hardware.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen3-0.6B/blob/main/LICENSE
+capabilities: [chat, tools]
+driver: ollama
+# download size: 522653277 bytes
+model_ref: { name: "qwen3:0.6b", digest: "sha256:7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435" }
+requirements: { ram: 1500M, disk: 600M, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 4096, temperature: 0.6, keep_alive: 10m }
+limits: { num_ctx: { max: 40960 } }
+tags: [tiny, ci, multilingual, thinking]

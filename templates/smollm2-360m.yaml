@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: smollm2-360m
+name: "SmolLM2 360M Instruct"
+vendor: "Hugging Face"
+description: >-
+  Hugging Face SmolLM2 360M (8K context). Slightly more coherent than the 135M variant while still
+  tiny; useful for tests, demos on very weak hardware and simple English rewriting. Not suitable for
+  real office tasks.
+license: Apache-2.0
+license_url: https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct
+capabilities: [chat]
+driver: ollama
+# download size: 725565951 bytes
+model_ref: { name: "smollm2:360m", digest: "sha256:297281b699fc51376006233ca400cd664c4f7b80ed88a47ef084f1e4b089803b" }
+requirements: { ram: 1G, disk: 800M, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 2048, temperature: 0.2, keep_alive: 10m }
+limits: { num_ctx: { max: 8192 } }
+tags: [tiny, ci]

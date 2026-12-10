@@ -1,0 +1,24 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+# The model has a raw prompt template ({{ .Prompt }}): Ollama does not render a system message for it, so the
+# gateway must send system_prompt as the user text that accompanies the image.
+id: glm-ocr
+name: "GLM-OCR"
+vendor: "Z.ai (Zhipu AI)"
+description: >-
+  GLM-OCR (0.9B) is a compact document OCR model that turns images of scanned letters, invoices, forms
+  and tables into text with Markdown/LaTeX/HTML structure. It ranked first on OmniDocBench v1.5 at
+  release and runs on CPU, although a GPU makes full pages much faster. The fixed prompt is the
+  vendor's 'Text Recognition:' task; for complex multi-column layouts the vendor recommends its
+  separate layout-analysis pipeline, so results on whole pages may lose some reading order. Default
+  OCR model of this catalog.
+license: MIT
+license_url: https://huggingface.co/zai-org/GLM-OCR#license
+capabilities: [ocr, vision]
+driver: ollama
+# download size: 2655025567 bytes
+model_ref: { name: "glm-ocr:latest", digest: "sha256:89d735dd9c07791953756edd275e5501464df61288b1cd5486c5c50c8c058b32" }
+requirements: { ram: 5G, disk: 3G, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 16384, temperature: 0, keep_alive: 30m }
+limits: { num_ctx: { max: 131072 } }
+tags: [office, ocr, multilingual, recommended]
+system_prompt: "Text Recognition:"

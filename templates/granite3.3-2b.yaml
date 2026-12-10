@@ -1,0 +1,19 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: granite3.3-2b
+name: "Granite 3.3 2B Instruct"
+vendor: "IBM"
+description: >-
+  IBM Granite 3.3 2B (128K context) with tool calling, trained with business use in mind and published
+  with documented training data governance. A light model for summaries, classification and retrieval-
+  augmented question answering on CPU; supports English, German, Spanish, French, Japanese,
+  Portuguese, Arabic, Czech, Italian, Korean, Dutch and Chinese.
+license: Apache-2.0
+license_url: https://huggingface.co/ibm-granite/granite-3.3-2b-instruct
+capabilities: [chat, tools]
+driver: ollama
+# download size: 1545321220 bytes
+model_ref: { name: "granite3.3:2b", digest: "sha256:07bd1f170855240f9e162bf54ea494a8bc1c73d8cbd1365d7fccbeb7d2504947" }
+requirements: { ram: 3G, disk: 2G, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 8192, temperature: 0.7, keep_alive: 30m }
+limits: { num_ctx: { max: 131072 } }
+tags: [office, multilingual, small, cpu-ok]

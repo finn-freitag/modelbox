@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: qwen3-8b
+name: "Qwen3 8B"
+vendor: "Alibaba Qwen"
+description: >-
+  Qwen3 8B (40K context) with optional thinking mode and tool calling. Noticeably better writing and
+  reasoning than the 4B model; a good text-only assistant for summaries, reports, translation between
+  many languages and tool use. Comfortable on an 8 GB GPU, slow but usable on CPU.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen3-8B/blob/main/LICENSE
+capabilities: [chat, tools]
+driver: ollama
+# download size: 5225387677 bytes
+model_ref: { name: "qwen3:8b", digest: "sha256:500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41" }
+requirements: { ram: 7G, disk: 6G, vram: 0, prefers_gpu: true }
+defaults: { num_ctx: 8192, temperature: 0.6, keep_alive: 30m }
+limits: { num_ctx: { max: 40960 } }
+tags: [office, multilingual, thinking, gpu-recommended]

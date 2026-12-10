@@ -1,7 +1,852 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-10T14:29:27Z",
+  "generated_at": "2026-12-10T14:30:03Z",
   "templates": [
+    {
+      "id": "all-minilm-22m",
+      "name": "all-MiniLM-L6-v2",
+      "vendor": "sentence-transformers",
+      "description": "Classic 22M-parameter sentence embedding model (384 dimensions, 512-token inputs, English). Very fast and only 46 MB, so it is the default embedding model for CI and quick experiments; retrieval quality is clearly below the larger models, and long texts must be chunked.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2",
+      "capabilities": [
+        "embeddings"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "all-minilm:22m",
+        "digest": "sha256:1b226e2802dbb772b5fc32a58f103ca1804ef7501331012de126ab22f67475ef"
+      },
+      "requirements": {
+        "ram_bytes": 268435456,
+        "disk_bytes": 52428800
+      },
+      "defaults": {
+        "keep_alive": "30m"
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 512
+        }
+      },
+      "tags": [
+        "embeddings",
+        "tiny",
+        "ci"
+      ]
+    },
+    {
+      "id": "bge-m3",
+      "name": "BGE-M3",
+      "vendor": "BAAI",
+      "description": "BGE-M3 is a widely used multilingual embedding model (568M parameters, 1024 dimensions, 8K token inputs) with strong cross-language retrieval, for example finding German documents with an English query. A proven choice for document search and RAG.",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/BAAI/bge-m3",
+      "capabilities": [
+        "embeddings"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "bge-m3:latest",
+        "digest": "sha256:7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab"
+      },
+      "requirements": {
+        "ram_bytes": 2147483648,
+        "disk_bytes": 1258291200
+      },
+      "defaults": {
+        "keep_alive": "30m"
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 8192
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "embeddings"
+      ]
+    },
+    {
+      "id": "deepseek-ocr",
+      "name": "DeepSeek-OCR 3B",
+      "vendor": "DeepSeek",
+      "description": "DeepSeek-OCR (3B) converts document images to Markdown, using an aggressive visual token compression to handle dense pages. Heavier and slower than GLM-OCR and limited to an 8K context, but a useful second opinion for difficult scans, mixed layouts and charts. The model is sensitive to its exact prompt, so the template fixes the vendor's document-to-Markdown prompt. Requires Ollama 0.13 or later; a GPU is strongly recommended.",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/deepseek-ai/DeepSeek-OCR/blob/main/LICENSE",
+      "capabilities": [
+        "ocr",
+        "vision"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "deepseek-ocr:latest",
+        "digest": "sha256:0e7b018b8a22373167ee79c9a852821235488cbd2a2a5a93495558627423278c"
+      },
+      "requirements": {
+        "ram_bytes": 9663676416,
+        "disk_bytes": 7516192768,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "15m",
+        "num_ctx": 8192,
+        "temperature": 0
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 8192
+        }
+      },
+      "tags": [
+        "office",
+        "ocr",
+        "gpu-recommended"
+      ],
+      "system_prompt": "Convert the document to markdown."
+    },
+    {
+      "id": "gemma3-270m",
+      "name": "Gemma 3 270M",
+      "vendor": "Google",
+      "description": "Tiny 270M-parameter text-only Gemma 3 model (32K context). Meant for fine-tuning and very simple, narrow tasks such as classification or extracting a field from short text; it is not a useful general assistant. Included mainly for CI and smoke tests. Licensed under the Gemma Terms of Use (not an OSI license; use restrictions apply).",
+      "license": "Gemma",
+      "license_url": "https://ai.google.dev/gemma/terms",
+      "capabilities": [
+        "chat"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "gemma3:270m",
+        "digest": "sha256:e7d36fb2c3b3293cfe56d55889867a064b3a2b22e98335f2e6e8a387e081d6be"
+      },
+      "requirements": {
+        "ram_bytes": 1073741824,
+        "disk_bytes": 314572800
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 2048,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 32768
+        }
+      },
+      "tags": [
+        "tiny",
+        "ci"
+      ]
+    },
+    {
+      "id": "gemma4-12b",
+      "name": "Gemma 4 12B",
+      "vendor": "Google",
+      "description": "Mid-size Gemma 4 model (12B, 256K context) for a 12-16 GB GPU. Gemma 4 is Google's open multimodal model family (text and image input, 35+ languages out of the box and pre-trained on 140+, native function calling, optional thinking mode), released under Apache-2.0. Clearly better than E4B at longer reasoning, structured writing, careful translation and multi-step tool use, while still fitting on a single consumer GPU. Runs on CPU only slowly.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/google/gemma-4-12B-it",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "gemma4:12b",
+        "digest": "sha256:6114515d63c17436a7c0417d82820ac65ad643e2806c5a3c89cb62846436ed0b"
+      },
+      "requirements": {
+        "ram_bytes": 11811160064,
+        "disk_bytes": 9663676416,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "gpu-recommended"
+      ]
+    },
+    {
+      "id": "gemma4-26b",
+      "name": "Gemma 4 26B A4B (MoE)",
+      "vendor": "Google",
+      "description": "Mixture-of-experts Gemma 4 (26B total, about 4B active per token, 256K context). Gemma 4 is Google's open multimodal model family (text and image input, 35+ languages out of the box and pre-trained on 140+, native function calling, optional thinking mode), released under Apache-2.0. Quality close to the 31B dense model at a fraction of the compute per token, so it is a strong choice for a shared team assistant on a 24 GB GPU; it also runs acceptably on CPU servers with plenty of RAM.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/google/gemma-4-26B-A4B-it",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "gemma4:26b",
+        "digest": "sha256:001e5dafc3c77684c2307ebc6ab8e336e10c9b18eca52acf547d72fc83c3ca8c"
+      },
+      "requirements": {
+        "ram_bytes": 23622320128,
+        "disk_bytes": 20401094656,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "15m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "large",
+        "gpu-recommended"
+      ]
+    },
+    {
+      "id": "gemma4-31b",
+      "name": "Gemma 4 31B",
+      "vendor": "Google",
+      "description": "Largest dense Gemma 4 model (31B, 256K context). Gemma 4 is Google's open multimodal model family (text and image input, 35+ languages out of the box and pre-trained on 140+, native function calling, optional thinking mode), released under Apache-2.0. Best quality in the catalog for demanding drafting, analysis of long reports and nuanced translation, but it needs a 24 GB+ GPU (or a lot of patience on CPU).",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/google/gemma-4-31B-it",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "gemma4:31b",
+        "digest": "sha256:17ba34c06c801ba22f6047bab21ced9429c6d43e0e42ecf339b0f3e5a61e8d97"
+      },
+      "requirements": {
+        "ram_bytes": 25769803776,
+        "disk_bytes": 22548578304,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "15m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "large",
+        "gpu-recommended"
+      ]
+    },
+    {
+      "id": "gemma4-e2b",
+      "name": "Gemma 4 E2B",
+      "vendor": "Google",
+      "description": "Smallest Gemma 4 model (effective 2B parameters, 128K context). Gemma 4 is Google's open multimodal model family (text and image input, 35+ languages out of the box and pre-trained on 140+, native function calling, optional thinking mode), released under Apache-2.0. Good enough for short summaries, email drafts, translation and reading screenshots or photos on modest CPU-only machines; expect noticeably weaker reasoning and factual recall than the larger variants. The download also contains the vision projector and a speculative-decoding draft model, which is why it is bigger than the bare weights.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/google/gemma-4-E2B-it",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "gemma4:e2b",
+        "digest": "sha256:b37049369adfe3d2b653af0ab301a062ca5cbe96ace6aa0d3f2559ee9b563fc2"
+      },
+      "requirements": {
+        "ram_bytes": 6442450944,
+        "disk_bytes": 5368709120
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 131072
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "small",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "gemma4-e4b",
+      "name": "Gemma 4 E4B",
+      "vendor": "Google",
+      "description": "Recommended general office assistant for machines with 8-12 GB of free memory (effective 4B parameters, 128K context). Gemma 4 is Google's open multimodal model family (text and image input, 35+ languages out of the box and pre-trained on 140+, native function calling, optional thinking mode), released under Apache-2.0. Handles summaries of long documents, drafting and rewriting letters and emails, translation, simple tool use and questions about scanned pages or charts. Usable on CPU, much faster with a GPU.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/google/gemma-4-E4B-it",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "gemma4:e4b",
+        "digest": "sha256:dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c"
+      },
+      "requirements": {
+        "ram_bytes": 8589934592,
+        "disk_bytes": 7516192768,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 131072
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "recommended"
+      ]
+    },
+    {
+      "id": "glm-ocr",
+      "name": "GLM-OCR",
+      "vendor": "Z.ai (Zhipu AI)",
+      "description": "GLM-OCR (0.9B) is a compact document OCR model that turns images of scanned letters, invoices, forms and tables into text with Markdown/LaTeX/HTML structure. It ranked first on OmniDocBench v1.5 at release and runs on CPU, although a GPU makes full pages much faster. The fixed prompt is the vendor's 'Text Recognition:' task; for complex multi-column layouts the vendor recommends its separate layout-analysis pipeline, so results on whole pages may lose some reading order. Default OCR model of this catalog.",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/zai-org/GLM-OCR#license",
+      "capabilities": [
+        "ocr",
+        "vision"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "glm-ocr:latest",
+        "digest": "sha256:89d735dd9c07791953756edd275e5501464df61288b1cd5486c5c50c8c058b32"
+      },
+      "requirements": {
+        "ram_bytes": 5368709120,
+        "disk_bytes": 3221225472
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 16384,
+        "temperature": 0
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 131072
+        }
+      },
+      "tags": [
+        "office",
+        "ocr",
+        "multilingual",
+        "recommended"
+      ],
+      "system_prompt": "Text Recognition:"
+    },
+    {
+      "id": "granite-embedding-30m",
+      "name": "Granite Embedding 30M (English)",
+      "vendor": "IBM",
+      "description": "IBM's 30M-parameter English embedding model (384 dimensions, 512-token inputs), trained on permissively licensed data with enterprise use in mind. Tiny and fast; a good CPU option for English document search and for CI.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/ibm-granite/granite-embedding-30m-english",
+      "capabilities": [
+        "embeddings"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "granite-embedding:30m",
+        "digest": "sha256:eb4c533ba6f7983afdc681a327251a34667340567bb160adfde1a3e07c468ec7"
+      },
+      "requirements": {
+        "ram_bytes": 268435456,
+        "disk_bytes": 104857600
+      },
+      "defaults": {
+        "keep_alive": "30m"
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 512
+        }
+      },
+      "tags": [
+        "embeddings",
+        "tiny",
+        "ci"
+      ]
+    },
+    {
+      "id": "granite3.3-2b",
+      "name": "Granite 3.3 2B Instruct",
+      "vendor": "IBM",
+      "description": "IBM Granite 3.3 2B (128K context) with tool calling, trained with business use in mind and published with documented training data governance. A light model for summaries, classification and retrieval- augmented question answering on CPU; supports English, German, Spanish, French, Japanese, Portuguese, Arabic, Czech, Italian, Korean, Dutch and Chinese.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/ibm-granite/granite-3.3-2b-instruct",
+      "capabilities": [
+        "chat",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "granite3.3:2b",
+        "digest": "sha256:07bd1f170855240f9e162bf54ea494a8bc1c73d8cbd1365d7fccbeb7d2504947"
+      },
+      "requirements": {
+        "ram_bytes": 3221225472,
+        "disk_bytes": 2147483648
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 0.7
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 131072
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "small",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "granite3.3-8b",
+      "name": "Granite 3.3 8B Instruct",
+      "vendor": "IBM",
+      "description": "IBM Granite 3.3 8B (128K context) with tool calling and optional reasoning. Dependable enterprise- oriented text model for summarizing reports, drafting replies and RAG over company documents in twelve languages. Best on an 8 GB GPU, usable on CPU.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/ibm-granite/granite-3.3-8b-instruct",
+      "capabilities": [
+        "chat",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "granite3.3:8b",
+        "digest": "sha256:fd429f23b90980ed1bef53b990894e7b0199331f6ae90c5650240a7d5b70f1f7"
+      },
+      "requirements": {
+        "ram_bytes": 7516192768,
+        "disk_bytes": 5368709120,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 0.7
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 131072
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "gpu-recommended"
+      ]
+    },
+    {
+      "id": "llama3.2-3b",
+      "name": "Llama 3.2 3B Instruct",
+      "vendor": "Meta",
+      "description": "Meta's Llama 3.2 3B instruct model (128K context, text only) with tool calling. Solid for summarizing, rewriting and answering questions about documents on CPU machines; officially supports English, German, French, Italian, Portuguese, Hindi, Spanish and Thai. Licensed under the Llama 3.2 Community License (not an OSI license; attribution and acceptable-use policy apply).",
+      "license": "Llama-3.2-Community",
+      "license_url": "https://www.llama.com/llama3_2/license/",
+      "capabilities": [
+        "chat",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "llama3.2:3b",
+        "digest": "sha256:a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72"
+      },
+      "requirements": {
+        "ram_bytes": 4294967296,
+        "disk_bytes": 3221225472
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 0.7
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 131072
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "mistral-small3.2-24b",
+      "name": "Mistral Small 3.2 24B",
+      "vendor": "Mistral AI",
+      "description": "Mistral Small 3.2 (24B, 128K context) with image input and tool calling. Very good instruction following and European-language quality, well suited for a team assistant that drafts, summarizes and translates business documents and reads scanned pages. Needs a 24 GB GPU for comfortable speed.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "mistral-small3.2:24b",
+        "digest": "sha256:5a408ab55df5c1b5cf46533c368813b30bf9e4d8fc39263bf2a3338cfa3b895b"
+      },
+      "requirements": {
+        "ram_bytes": 20401094656,
+        "disk_bytes": 17179869184,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "15m",
+        "num_ctx": 8192,
+        "temperature": 0.15
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 131072
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "large",
+        "gpu-recommended"
+      ]
+    },
+    {
+      "id": "nomic-embed-text",
+      "name": "nomic-embed-text v1.5",
+      "vendor": "Nomic AI",
+      "description": "Small and fast English-focused embedding model (137M parameters, 768 dimensions, Matryoshka, up to 8K tokens). Good default for English document search on CPU. For best results prefix inputs with 'search_query: ' or 'search_document: ' as described on the model card.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5",
+      "capabilities": [
+        "embeddings"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "nomic-embed-text:latest",
+        "digest": "sha256:0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f"
+      },
+      "requirements": {
+        "ram_bytes": 1073741824,
+        "disk_bytes": 314572800
+      },
+      "defaults": {
+        "keep_alive": "30m"
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 8192
+        }
+      },
+      "tags": [
+        "embeddings",
+        "small",
+        "ci"
+      ]
+    },
+    {
+      "id": "phi4-mini",
+      "name": "Phi-4-mini 3.8B",
+      "vendor": "Microsoft",
+      "description": "Microsoft Phi-4-mini (3.8B, 128K context) with function calling. Strong reasoning and math for its size and good at structured English output such as bullet summaries, tables and short reports; weaker in other languages. Runs well on CPU-only office machines.",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/microsoft/Phi-4-mini-instruct/blob/main/LICENSE",
+      "capabilities": [
+        "chat",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "phi4-mini:3.8b",
+        "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753"
+      },
+      "requirements": {
+        "ram_bytes": 4294967296,
+        "disk_bytes": 3221225472
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 0.7
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 131072
+        }
+      },
+      "tags": [
+        "office",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "qwen2.5-0.5b",
+      "name": "Qwen2.5 0.5B Instruct",
+      "vendor": "Alibaba Qwen",
+      "description": "Small Qwen2.5 instruct model (0.5B, 32K context). Fast on any CPU and handy for CI, autocomplete- style helpers or trivial rewriting tasks; answers are often shallow or wrong, so do not use it for anything important.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/LICENSE",
+      "capabilities": [
+        "chat",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen2.5:0.5b",
+        "digest": "sha256:a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67"
+      },
+      "requirements": {
+        "ram_bytes": 1073741824,
+        "disk_bytes": 524288000
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 2048,
+        "temperature": 0.7
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 32768
+        }
+      },
+      "tags": [
+        "tiny",
+        "ci",
+        "multilingual"
+      ]
+    },
+    {
+      "id": "qwen3-0.6b",
+      "name": "Qwen3 0.6B",
+      "vendor": "Alibaba Qwen",
+      "description": "Very small Qwen3 model (0.6B, 40K context) with thinking mode and tool calling. Too weak for real office work, but it is the smallest model in the catalog that exercises tool calls and reasoning output, which makes it ideal for CI and for testing integrations on low-end hardware.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3-0.6B/blob/main/LICENSE",
+      "capabilities": [
+        "chat",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3:0.6b",
+        "digest": "sha256:7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435"
+      },
+      "requirements": {
+        "ram_bytes": 1572864000,
+        "disk_bytes": 629145600
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 4096,
+        "temperature": 0.6
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 40960
+        }
+      },
+      "tags": [
+        "tiny",
+        "ci",
+        "multilingual",
+        "thinking"
+      ]
+    },
+    {
+      "id": "qwen3-4b",
+      "name": "Qwen3 4B",
+      "vendor": "Alibaba Qwen",
+      "description": "Compact Qwen3 model (4B, up to 256K context) with optional thinking mode and reliable tool calling. Strong multilingual text model for summaries, drafting, translation and agent-style workflows on CPU machines with about 4-6 GB of free RAM. Text only.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3-4B/blob/main/LICENSE",
+      "capabilities": [
+        "chat",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3:4b",
+        "digest": "sha256:359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7"
+      },
+      "requirements": {
+        "ram_bytes": 4294967296,
+        "disk_bytes": 3221225472
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 0.6
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "thinking",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "qwen3-8b",
+      "name": "Qwen3 8B",
+      "vendor": "Alibaba Qwen",
+      "description": "Qwen3 8B (40K context) with optional thinking mode and tool calling. Noticeably better writing and reasoning than the 4B model; a good text-only assistant for summaries, reports, translation between many languages and tool use. Comfortable on an 8 GB GPU, slow but usable on CPU.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3-8B/blob/main/LICENSE",
+      "capabilities": [
+        "chat",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3:8b",
+        "digest": "sha256:500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"
+      },
+      "requirements": {
+        "ram_bytes": 7516192768,
+        "disk_bytes": 6442450944,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 0.6
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 40960
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "thinking",
+        "gpu-recommended"
+      ]
+    },
+    {
+      "id": "qwen3-embedding-0.6b",
+      "name": "Qwen3 Embedding 0.6B",
+      "vendor": "Alibaba Qwen",
+      "description": "Recommended default embedding model: Qwen3-Embedding 0.6B produces 1024-dimensional vectors, handles 100+ languages and long inputs (32K tokens), and ranks highly on multilingual retrieval benchmarks for its size. Use it for semantic document search and RAG over mixed-language company files.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B",
+      "capabilities": [
+        "embeddings"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3-embedding:0.6b",
+        "digest": "sha256:ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d"
+      },
+      "requirements": {
+        "ram_bytes": 1572864000,
+        "disk_bytes": 734003200
+      },
+      "defaults": {
+        "keep_alive": "30m"
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 32768
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "embeddings",
+        "recommended"
+      ]
+    },
+    {
+      "id": "qwen3.5-0.8b",
+      "name": "Qwen3.5 0.8B",
+      "vendor": "Alibaba Qwen",
+      "description": "The smallest vision-capable model in the Ollama library: Qwen3.5 0.8B (256K context) accepts images and supports tool calling and thinking. Good for CI of image features and for quick image captions or reading short labels on weak hardware; too small for reliable document understanding or serious writing.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3.5:0.8b",
+        "digest": "sha256:de63045f29755d4721c09d54c9b45c2dadb644f4fd7d604d4cac90d96049971c"
+      },
+      "requirements": {
+        "ram_bytes": 2621440000,
+        "disk_bytes": 1572864000
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "tiny",
+        "ci",
+        "vision",
+        "multilingual",
+        "thinking"
+      ]
+    },
     {
       "id": "smollm2-135m",
       "name": "SmolLM2 135M",
@@ -39,6 +884,261 @@
       ]
     },
     {
+      "id": "smollm2-360m",
+      "name": "SmolLM2 360M Instruct",
+      "vendor": "Hugging Face",
+      "description": "Hugging Face SmolLM2 360M (8K context). Slightly more coherent than the 135M variant while still tiny; useful for tests, demos on very weak hardware and simple English rewriting. Not suitable for real office tasks.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct",
+      "capabilities": [
+        "chat"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "smollm2:360m",
+        "digest": "sha256:297281b699fc51376006233ca400cd664c4f7b80ed88a47ef084f1e4b089803b"
+      },
+      "requirements": {
+        "ram_bytes": 1073741824,
+        "disk_bytes": 838860800
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 2048,
+        "temperature": 0.2
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 8192
+        }
+      },
+      "tags": [
+        "tiny",
+        "ci"
+      ]
+    },
+    {
+      "id": "whisper-base",
+      "name": "Whisper base (q5_1)",
+      "vendor": "OpenAI (ggml conversion by whisper.cpp)",
+      "description": "Multilingual Whisper base (74M parameters, 5-bit quantized, 60 MB). OpenAI Whisper speech recognition, run by whisper.cpp. A step up from tiny for weak CPUs: usable for rough transcripts of clear recordings such as dictated notes, still error-prone in meetings.",
+      "license": "MIT",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "capabilities": [
+        "stt"
+      ],
+      "driver": "whispercpp",
+      "model_ref": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
+        "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+        "filename": "ggml-base-q5_1.bin"
+      },
+      "requirements": {
+        "ram_bytes": 524288000,
+        "disk_bytes": 104857600
+      },
+      "defaults": {
+        "language": "auto",
+        "temperature": 0
+      },
+      "tags": [
+        "stt",
+        "small",
+        "multilingual"
+      ]
+    },
+    {
+      "id": "whisper-base-en",
+      "name": "Whisper base.en (q5_1)",
+      "vendor": "OpenAI (ggml conversion by whisper.cpp)",
+      "description": "English-only Whisper base (74M parameters, 5-bit quantized, 60 MB). OpenAI Whisper speech recognition, run by whisper.cpp. Fast English dictation and voice-note transcription on low-end CPUs.",
+      "license": "MIT",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "capabilities": [
+        "stt"
+      ],
+      "driver": "whispercpp",
+      "model_ref": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin",
+        "sha256": "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f",
+        "filename": "ggml-base.en-q5_1.bin"
+      },
+      "requirements": {
+        "ram_bytes": 524288000,
+        "disk_bytes": 104857600
+      },
+      "defaults": {
+        "language": "en",
+        "temperature": 0
+      },
+      "limits": {
+        "language": {
+          "fixed": true
+        }
+      },
+      "tags": [
+        "stt",
+        "small"
+      ]
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "name": "Whisper large-v3-turbo (q5_0)",
+      "vendor": "OpenAI (ggml conversion by whisper.cpp)",
+      "description": "Recommended speech-to-text model: Whisper large-v3-turbo (809M parameters, pruned decoder, 5-bit quantized, 574 MB). OpenAI Whisper speech recognition, run by whisper.cpp. Near large-v3 accuracy for transcribing meetings, interviews and phone calls in about 100 languages at several times its speed. Real time on a recent multi-core CPU; much faster with a GPU build.",
+      "license": "MIT",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "capabilities": [
+        "stt"
+      ],
+      "driver": "whispercpp",
+      "model_ref": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+        "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        "filename": "ggml-large-v3-turbo-q5_0.bin"
+      },
+      "requirements": {
+        "ram_bytes": 2147483648,
+        "disk_bytes": 629145600
+      },
+      "defaults": {
+        "language": "auto",
+        "temperature": 0
+      },
+      "tags": [
+        "stt",
+        "office",
+        "multilingual",
+        "recommended"
+      ]
+    },
+    {
+      "id": "whisper-medium",
+      "name": "Whisper medium (q5_0)",
+      "vendor": "OpenAI (ggml conversion by whisper.cpp)",
+      "description": "Multilingual Whisper medium (769M parameters, 5-bit quantized, 539 MB). OpenAI Whisper speech recognition, run by whisper.cpp. Higher accuracy than small, but large-v3-turbo is usually both faster and better, so prefer that unless you need medium specifically.",
+      "license": "MIT",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "capabilities": [
+        "stt"
+      ],
+      "driver": "whispercpp",
+      "model_ref": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-medium-q5_0.bin",
+        "sha256": "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+        "filename": "ggml-medium-q5_0.bin"
+      },
+      "requirements": {
+        "ram_bytes": 1572864000,
+        "disk_bytes": 629145600
+      },
+      "defaults": {
+        "language": "auto",
+        "temperature": 0
+      },
+      "tags": [
+        "stt",
+        "multilingual"
+      ]
+    },
+    {
+      "id": "whisper-small",
+      "name": "Whisper small (q8_0)",
+      "vendor": "OpenAI (ggml conversion by whisper.cpp)",
+      "description": "Multilingual Whisper small (244M parameters, 8-bit quantized, 264 MB). OpenAI Whisper speech recognition, run by whisper.cpp. The smallest model that gives reasonably good transcripts of meetings and interviews in major languages; a good CPU default when large-v3-turbo is too slow.",
+      "license": "MIT",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "capabilities": [
+        "stt"
+      ],
+      "driver": "whispercpp",
+      "model_ref": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q8_0.bin",
+        "sha256": "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
+        "filename": "ggml-small-q8_0.bin"
+      },
+      "requirements": {
+        "ram_bytes": 1073741824,
+        "disk_bytes": 314572800
+      },
+      "defaults": {
+        "language": "auto",
+        "temperature": 0
+      },
+      "tags": [
+        "stt",
+        "office",
+        "multilingual",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "whisper-small-en",
+      "name": "Whisper small.en (q8_0)",
+      "vendor": "OpenAI (ggml conversion by whisper.cpp)",
+      "description": "English-only Whisper small (244M parameters, 8-bit quantized, 264 MB). OpenAI Whisper speech recognition, run by whisper.cpp. Good English meeting and dictation transcripts on a CPU.",
+      "license": "MIT",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "capabilities": [
+        "stt"
+      ],
+      "driver": "whispercpp",
+      "model_ref": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q8_0.bin",
+        "sha256": "67a179f608ea6114bd3fdb9060e762b588a3fb3bd00c4387971be4d177958067",
+        "filename": "ggml-small.en-q8_0.bin"
+      },
+      "requirements": {
+        "ram_bytes": 1073741824,
+        "disk_bytes": 314572800
+      },
+      "defaults": {
+        "language": "en",
+        "temperature": 0
+      },
+      "limits": {
+        "language": {
+          "fixed": true
+        }
+      },
+      "tags": [
+        "stt",
+        "office",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "whisper-tiny",
+      "name": "Whisper tiny (q5_1)",
+      "vendor": "OpenAI (ggml conversion by whisper.cpp)",
+      "description": "Smallest multilingual Whisper model (39M parameters, 5-bit quantized, 32 MB). OpenAI Whisper speech recognition, run by whisper.cpp. Transcribes and translates speech in about 100 languages in real time on any CPU, but makes many mistakes on names, accents and noisy recordings. Intended for CI and quick drafts.",
+      "license": "MIT",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "capabilities": [
+        "stt"
+      ],
+      "driver": "whispercpp",
+      "model_ref": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin",
+        "sha256": "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+        "filename": "ggml-tiny-q5_1.bin"
+      },
+      "requirements": {
+        "ram_bytes": 419430400,
+        "disk_bytes": 52428800
+      },
+      "defaults": {
+        "language": "auto",
+        "temperature": 0
+      },
+      "tags": [
+        "stt",
+        "tiny",
+        "ci",
+        "multilingual"
+      ]
+    },
+    {
       "id": "whisper-tiny-en",
       "name": "Whisper tiny.en (q5_1)",
       "vendor": "OpenAI",
@@ -50,7 +1150,7 @@
       ],
       "driver": "whispercpp",
       "model_ref": {
-        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en-q5_1.bin",
         "sha256": "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b",
         "filename": "ggml-tiny.en-q5_1.bin"
       },

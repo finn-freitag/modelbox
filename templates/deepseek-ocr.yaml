@@ -1,0 +1,25 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+# The model has a raw prompt template ({{ .Prompt }}): Ollama does not render a system message for it, so the
+# gateway must send system_prompt as the user text that accompanies the image.
+# Vendor prompts: '<|grounding|>Convert the document to markdown.' (adds layout boxes) and
+# 'Convert the document to markdown.' / 'Free OCR.' (plain output); we use the plain Markdown one.
+id: deepseek-ocr
+name: "DeepSeek-OCR 3B"
+vendor: "DeepSeek"
+description: >-
+  DeepSeek-OCR (3B) converts document images to Markdown, using an aggressive visual token compression
+  to handle dense pages. Heavier and slower than GLM-OCR and limited to an 8K context, but a useful
+  second opinion for difficult scans, mixed layouts and charts. The model is sensitive to its exact
+  prompt, so the template fixes the vendor's document-to-Markdown prompt. Requires Ollama 0.13 or
+  later; a GPU is strongly recommended.
+license: MIT
+license_url: https://huggingface.co/deepseek-ai/DeepSeek-OCR/blob/main/LICENSE
+capabilities: [ocr, vision]
+driver: ollama
+# download size: 6687239934 bytes
+model_ref: { name: "deepseek-ocr:latest", digest: "sha256:0e7b018b8a22373167ee79c9a852821235488cbd2a2a5a93495558627423278c" }
+requirements: { ram: 9G, disk: 7G, vram: 0, prefers_gpu: true }
+defaults: { num_ctx: 8192, temperature: 0, keep_alive: 15m }
+limits: { num_ctx: { max: 8192 } }
+tags: [office, ocr, gpu-recommended]
+system_prompt: "Convert the document to markdown."

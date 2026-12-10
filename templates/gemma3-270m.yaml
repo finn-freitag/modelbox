@@ -1,0 +1,19 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: gemma3-270m
+name: "Gemma 3 270M"
+vendor: "Google"
+description: >-
+  Tiny 270M-parameter text-only Gemma 3 model (32K context). Meant for fine-tuning and very simple,
+  narrow tasks such as classification or extracting a field from short text; it is not a useful
+  general assistant. Included mainly for CI and smoke tests. Licensed under the Gemma Terms of Use
+  (not an OSI license; use restrictions apply).
+license: Gemma
+license_url: https://ai.google.dev/gemma/terms
+capabilities: [chat]
+driver: ollama
+# download size: 291554440 bytes
+model_ref: { name: "gemma3:270m", digest: "sha256:e7d36fb2c3b3293cfe56d55889867a064b3a2b22e98335f2e6e8a387e081d6be" }
+requirements: { ram: 1G, disk: 300M, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 2048, temperature: 1.0, keep_alive: 10m }
+limits: { num_ctx: { max: 32768 } }
+tags: [tiny, ci]

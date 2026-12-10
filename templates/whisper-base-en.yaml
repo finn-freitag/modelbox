@@ -1,0 +1,21 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: whisper-base-en
+name: "Whisper base.en (q5_1)"
+vendor: "OpenAI (ggml conversion by whisper.cpp)"
+description: >-
+  English-only Whisper base (74M parameters, 5-bit quantized, 60 MB). OpenAI Whisper speech
+  recognition, run by whisper.cpp. Fast English dictation and voice-note transcription on low-end
+  CPUs.
+license: MIT
+license_url: https://github.com/openai/whisper/blob/main/LICENSE
+capabilities: [stt]
+driver: whispercpp
+# download size: 59721011 bytes; HF repo ggerganov/whisper.cpp pinned to commit 5359861c739e
+model_ref:
+  url: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin
+  sha256: "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f"
+  filename: ggml-base.en-q5_1.bin
+requirements: { ram: 500M, disk: 100M, vram: 0, prefers_gpu: false }
+defaults: { language: en, temperature: 0 }
+limits: { language: { fixed: true } }
+tags: [stt, small]

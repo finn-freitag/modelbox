@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: qwen3-4b
+name: "Qwen3 4B"
+vendor: "Alibaba Qwen"
+description: >-
+  Compact Qwen3 model (4B, up to 256K context) with optional thinking mode and reliable tool calling.
+  Strong multilingual text model for summaries, drafting, translation and agent-style workflows on CPU
+  machines with about 4-6 GB of free RAM. Text only.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen3-4B/blob/main/LICENSE
+capabilities: [chat, tools]
+driver: ollama
+# download size: 2497293444 bytes
+model_ref: { name: "qwen3:4b", digest: "sha256:359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7" }
+requirements: { ram: 4G, disk: 3G, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 8192, temperature: 0.6, keep_alive: 30m }
+limits: { num_ctx: { max: 262144 } }
+tags: [office, multilingual, thinking, cpu-ok]

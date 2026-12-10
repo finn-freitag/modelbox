@@ -1,0 +1,18 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: bge-m3
+name: "BGE-M3"
+vendor: "BAAI"
+description: >-
+  BGE-M3 is a widely used multilingual embedding model (568M parameters, 1024 dimensions, 8K token
+  inputs) with strong cross-language retrieval, for example finding German documents with an English
+  query. A proven choice for document search and RAG.
+license: MIT
+license_url: https://huggingface.co/BAAI/bge-m3
+capabilities: [embeddings]
+driver: ollama
+# download size: 1157672268 bytes
+model_ref: { name: "bge-m3:latest", digest: "sha256:7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab" }
+requirements: { ram: 2G, disk: 1200M, vram: 0, prefers_gpu: false }
+defaults: { keep_alive: 30m }
+limits: { num_ctx: { max: 8192 } }
+tags: [office, multilingual, embeddings]

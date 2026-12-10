@@ -1,0 +1,22 @@
+# Verified 2026-12-10: see templates/README.md for the checklist.
+id: gemma4-26b
+name: "Gemma 4 26B A4B (MoE)"
+vendor: "Google"
+description: >-
+  Mixture-of-experts Gemma 4 (26B total, about 4B active per token, 256K context). Gemma 4 is Google's
+  open multimodal model family (text and image input, 35+ languages out of the box and pre-trained on
+  140+, native function calling, optional thinking mode), released under Apache-2.0. Quality close to
+  the 31B dense model at a fraction of the compute per token, so it is a strong choice for a shared
+  team assistant on a 24 GB GPU; it also runs acceptably on CPU servers with plenty of RAM.
+license: Apache-2.0
+license_url: https://huggingface.co/google/gemma-4-26B-A4B-it
+capabilities: [chat, vision, tools]
+driver: ollama
+# Tag is an Ollama manifest list (llama.cpp + MLX children); this digest is the
+# llama.cpp (GGUF) child that Linux nodes pull and that /api/tags reports.
+# download size: 18731025387 bytes
+model_ref: { name: "gemma4:26b", digest: "sha256:001e5dafc3c77684c2307ebc6ab8e336e10c9b18eca52acf547d72fc83c3ca8c" }
+requirements: { ram: 22G, disk: 19G, vram: 0, prefers_gpu: true }
+defaults: { num_ctx: 8192, temperature: 1.0, keep_alive: 15m }
+limits: { num_ctx: { max: 262144 } }
+tags: [office, multilingual, vision, large, gpu-recommended]
