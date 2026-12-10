@@ -481,3 +481,12 @@ export function ModelStatus({ ready, phase }: { ready: boolean; phase: Phase }) 
     )
   return <PhaseBadge phase={phase} />
 }
+
+/** Renders `backtick` spans of a plain string as <code>. */
+export function InlineCode({ text }: { text: string }) {
+  return (
+    <>
+      {text.split('`').map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : <span key={i}>{part}</span>))}
+    </>
+  )
+}

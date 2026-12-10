@@ -4,7 +4,7 @@ import { ArrowLeft, KeyRound } from 'lucide-react'
 import { useInfo, useModel } from '../api/hooks'
 import type { ModelDetail } from '../api/types'
 import { Playground } from '../components/Playground'
-import { Badge, Card, CapBadges, CodeBlock, CopyField, ErrorBox, ModelStatus, PageHead, Segmented, Skeleton, Tabs } from '../components/ui'
+import { Badge, Card, CapBadges, CodeBlock, CopyField, ErrorBox, InlineCode, ModelStatus, PageHead, Segmented, Skeleton, Tabs } from '../components/ui'
 import { boundsText, describeSchema, formatValue } from '../lib/schemaForm'
 import type { OptionField } from '../lib/schemaForm'
 import { buildSnippets, KEY_ENV, mcpConfig } from '../lib/snippets'
@@ -140,7 +140,9 @@ function ApiDocs({ m }: { m: ModelDetail }) {
       </div>
       {snippets.map((s) => (
         <Card key={s.id} title={s.title}>
-          <p className="muted small">{s.description}</p>
+          <p className="muted small">
+            <InlineCode text={s.description} />
+          </p>
           <CodeBlock code={s.code[lang]} label={lang === 'curl' ? 'shell' : lang} />
         </Card>
       ))}
