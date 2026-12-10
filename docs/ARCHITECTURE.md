@@ -19,6 +19,7 @@ internal/catalog/         template schema, loader, validator (shared by dashboar
 internal/dashboard/...    dashboard packages (api, auth, store, gateway, mcp, nodesrv, scheduler, audit)
 internal/node/...         agent packages (agent core, reconciler, proxy, state, config)
 internal/drivers/         driver interface + ollama/, whispercpp/ implementations
+internal/fsutil/          small shared helpers (atomic file writes)
 web/                      React 19 + Vite + TypeScript UI, embedded via go:embed (web/dist)
 templates/                one YAML per model template + generated catalog.json (also embedded)
 deploy/                   docker-compose files (dashboard, node, GPU overlays), Caddy example
@@ -81,6 +82,20 @@ Do not add other deps without strong reason.
 - Revocation: current cert serial stored per node and checked on every connect AND on every inference call
   (dashboard side) — "revoke/re-enroll" disconnects immediately.
 
+Implementation notes (as built in `internal/pki`):
+- Identities are CN **and** URI SAN: dashboard gRPC server `CN=modelbox-dashboard` + `urn:modelbox:dashboard` (serverAuth);
+  dashboard inference client `CN=dashboard` + `urn:modelbox:dashboard-client` (clientAuth); node `CN=<uuid>` +
+  `urn:modelbox:node:<uuid>` (clientAuth+serverAuth). CSRs may only carry DNS/IP SANs, each must be in the allowed host
+  list (host of `advertise_url`); the dashboard sets CN and URI. Node keys must be ECDSA P-256.
+- Host names are never used for identity: agent→dashboard checks the pinned CA + dashboard identity, dashboard→node checks
+  CA + expected node UUID (advertise address changes do not break TLS). TLS 1.3 minimum everywhere.
+- Dashboard server/client certs are valid 1 year; the dashboard re-issues them at start and should rotate them via
+  `pki.CertStore` (e.g. daily) if it runs longer. CA files `ca.pem`/`ca-key.pem`, node files `node-key.pem`/`node.pem`/`ca.pem`, all 0600.
+- Token fingerprint and secret are unpadded base64url; the stored token hash is lowercase hex sha256 of the secret string
+  (`pki.TokenHash`, also usable for API keys/sessions). Revocation compares `pki.SerialString(serial)` (lowercase hex).
+- gRPC server uses `VerifyClientCertIfGiven`: a presented cert must chain to the CA and be a node identity (handshake fails
+  otherwise); every Control RPC calls `pki.NodeIdentityFromState` and rejects `ErrNoClientCert` and revoked serials.
+
 ## 3. gRPC protocol (internal/proto/modelbox/v1/node.proto)
 
 Services: `Enrollment.Enroll(EnrollRequest) returns (EnrollResponse)`; `Control.Connect(stream AgentMessage) returns (stream DashboardMessage)`.
@@ -95,6 +110,15 @@ DashboardMessage oneof: `Welcome{revision, limits, deployments[]}`, `Apply{revis
 
 `Deployment{id, driver, model_ref (driver-specific, e.g. "gemma4:e4b" or whisper file spec {url, sha256, filename}), load_params (map / struct: num_ctx, num_gpu, keep_alive, ...)}`.
 `Limits{max_ram_bytes, max_vram_bytes, max_disk_bytes, max_loaded_models, num_parallel, cpu_threads}`.
+
+As built (see comments in `node.proto`): `EnrollRequest{token (full), csr (DER), advertise_url, hostname, agent_version}` →
+`EnrollResponse{node_id, certificate, ca_certificate}` (DER). Additions to the list above: `Hello.ceilings` (node.yaml hard
+limits) and `Hello.hostname`; `Heartbeat.disk_used_bytes/disk_free_bytes`; `DeploymentPhase` adds `REMOVED` (removal
+finished, or Remove for an unknown id — the dashboard deletes the row on it); `DeploymentStatus.revision`;
+`Deployment{..., template_id, slug, revision, requirements{ram,vram,disk bytes}}`; `ModelRef` is a oneof
+`ollama{name,digest}` / `file{url,sha256,filename}`; `LoadParams` has optional `num_ctx, num_gpu, num_thread, num_batch,
+keep_alive, use_mmap, main_gpu` + `map<string,string> extra` (values via `options.FormatValue`/`ParseStrings`);
+`Ping/Pong{nonce}`; `RenewResponse{certificate, ca_certificate, error}`. Limits/size fields are int64 bytes, 0 = unset.
 
 ## 4. Resources & scheduling
 
@@ -142,6 +166,18 @@ v1 catalog contents (verified facts in drivers.md): gemma4 e2b/e4b/12b/26b/31b, 
 qwen2.5:0.5b, llama3.2:3b, mistral-small, phi4-mini, granite3.x, smollm2:135m/360m, glm-ocr, deepseek-ocr,
 qwen3.5:0.8b (vision), qwen3-embedding:0.6b, bge-m3, nomic-embed-text, all-minilm:22m, granite-embedding:30m,
 whisper tiny/base/small/medium/large-v3-turbo (+ .en variants where sensible). Only templates whose facts are verified.
+
+As built (`internal/catalog`, `internal/catalog/options`):
+- Sizes use binary units (`512M`, `6G`, `1.5GiB`, plain integers = bytes). In catalog.json/API the requirement fields are
+  `ram_bytes`, `vram_bytes`, `disk_bytes` (integers), `prefers_gpu`.
+- `limits.<option>` supports `min`, `max` (numeric options; durations in seconds) and `fixed: true` (callers may not change
+  the default). whisper filenames must be a single path element ending in `.bin`/`.gguf`. Download URLs: https, exact host
+  in the allowlist, no credentials/port/query/fragment. File name of a template must equal `<id>.yaml`.
+- Option merge (`options.MergeOptions`): unknown options/types are rejected in every layer; **request** values outside
+  effective bounds (schema ∩ deployment limits ∩ node ceilings) are rejected (400), inherited **defaults** are clamped.
+  Sentinels meaning "unlimited/auto" (`num_predict` -1/-2, `num_thread` 0, `num_gpu` -1, negative `keep_alive`) are
+  rejected/clamped when a limit sets a max; a known backend default violating a bound is injected clamped (e.g. node
+  ceiling `num_thread ≤ 4` → `num_thread: 4`). Deployment defaults are validated strictly with `options.ValidateDefaults`.
 
 ## 6. Dashboard: users, roles, keys
 
@@ -215,6 +251,9 @@ OpenAPI 3.1 in `docs/openapi.yaml` — keep in sync (an integration test must at
       ProxyTarget() *url.URL ; AllowedPaths() []string
   }
   ```
+  As built: `Deployment` = `*modelboxv1.Deployment`; `progress` is `drivers.ProgressFunc`; factories
+  `drivers.Register(name, func(env drivers.Env, cfg *yaml.Node) (drivers.Driver, error))` decode their node.yaml section with
+  `drivers.DecodeConfig` (strict); `drivers.ModelKey(d)` gives the shared-model key for reference counting before Remove.
   Registered in init(), enabled by config. Reconciler: desired vs actual, retries with backoff, reports phases.
   Ollama: `/api/pull` streaming progress, verify digest when template gives one (`/api/show` / tags list digest),
   `/api/delete`, `/api/ps`, `/api/version`; warm-up load optional. whisper.cpp: download from allowlisted https URL to

@@ -1,0 +1,338 @@
+// Protocol between the modelbox dashboard and node agents.
+//
+// Transport: gRPC over TLS 1.3. The node agent always dials the dashboard
+// (default port 7443), so nodes work behind NAT.
+//
+//   * Enrollment.Enroll is called once with an enrollment token and without a
+//     client certificate. The agent pins the dashboard CA by the fingerprint
+//     embedded in the token.
+//   * Control.Connect is the long-lived bidirectional control stream and
+//     requires the node client certificate (CN = node UUID) issued by Enroll.
+//
+// State model: the dashboard owns the desired state (deployments per node),
+// the agent owns the actual state. After Hello the dashboard sends Welcome with
+// the full desired deployment list and a revision; afterwards only incremental
+// Apply / Remove messages with strictly increasing revisions follow. The agent
+// ignores messages whose revision is lower than the last one it processed and
+// removes everything it manages that is not part of Welcome.
+//
+// Units: all sizes are bytes, counts are plain integers, 0 means "unset /
+// unlimited" for limits unless documented otherwise.
+syntax = "proto3";
+
+package modelbox.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/finn-freitag/modelbox/internal/proto/modelbox/v1;modelboxv1";
+
+// ---------------------------------------------------------------------------
+// Services
+// ---------------------------------------------------------------------------
+
+// Enrollment exchanges a single-use enrollment token plus a CSR for a node
+// certificate. Called without client certificate.
+service Enrollment {
+  rpc Enroll(EnrollRequest) returns (EnrollResponse);
+}
+
+// Control is the node control plane. Requires mTLS with a node certificate.
+service Control {
+  // Connect opens the control stream. The first agent message MUST be Hello;
+  // the first dashboard message is always Welcome.
+  rpc Connect(stream AgentMessage) returns (stream DashboardMessage);
+}
+
+// ---------------------------------------------------------------------------
+// Enrollment
+// ---------------------------------------------------------------------------
+
+message EnrollRequest {
+  // Full enrollment token "mbx1.<ca fingerprint>.<secret>".
+  string token = 1;
+  // PKCS#10 certificate signing request, DER encoded. ECDSA P-256 key
+  // generated on the node; the private key never leaves the node. The CSR
+  // subject is ignored (the dashboard sets CN = node UUID); DNS/IP SANs must
+  // match the host of advertise_url.
+  bytes csr = 2;
+  // Inference endpoint the dashboard will dial, e.g. "https://10.0.0.5:7444".
+  string advertise_url = 3;
+  // Host name of the machine, used as the initial node display name.
+  string hostname = 4;
+  string agent_version = 5;
+}
+
+message EnrollResponse {
+  // UUID assigned to the node; equals the CN of the issued certificate.
+  string node_id = 1;
+  // Issued node certificate (DER).
+  bytes certificate = 2;
+  // modelbox CA certificate (DER). The agent re-checks its fingerprint against
+  // the token before storing it.
+  bytes ca_certificate = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Control stream envelopes
+// ---------------------------------------------------------------------------
+
+message AgentMessage {
+  oneof msg {
+    Hello hello = 1;
+    DeploymentStatus deployment_status = 2;
+    Heartbeat heartbeat = 3;
+    RenewRequest renew_request = 4;
+    Pong pong = 5;
+  }
+}
+
+message DashboardMessage {
+  oneof msg {
+    Welcome welcome = 1;
+    Apply apply = 2;
+    Remove remove = 3;
+    SetLimits set_limits = 4;
+    RenewResponse renew_response = 5;
+    Ping ping = 6;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Agent -> dashboard
+// ---------------------------------------------------------------------------
+
+// Hello must be the first message on every Connect stream.
+message Hello {
+  string agent_version = 1;
+  // Node UUID. Must equal the CN of the client certificate.
+  string node_id = 2;
+  // Inference endpoint, e.g. "https://10.0.0.5:7444".
+  string advertise_url = 3;
+  Hardware hardware = 4;
+  repeated DriverInfo drivers = 5;
+  // Actual state of every deployment the agent currently manages.
+  repeated DeploymentStatus deployments = 6;
+  // Last revision the agent processed (0 = none / fresh state).
+  uint64 last_revision = 7;
+  // Hard ceilings from node.yaml. Effective limits set by admins must not
+  // exceed them; 0 fields mean "no ceiling" (detected hardware applies).
+  Limits ceilings = 8;
+  string hostname = 9;
+}
+
+message Hardware {
+  int32 cpu_cores = 1;
+  int64 ram_bytes = 2;
+  repeated GPU gpus = 3;
+  // Free / total bytes on the filesystem holding model data.
+  int64 disk_free_bytes = 4;
+  int64 disk_total_bytes = 5;
+  // GOOS / GOARCH style, e.g. "linux", "amd64".
+  string os = 6;
+  string arch = 7;
+}
+
+message GPU {
+  // "nvidia", "amd", "intel", "apple", ...
+  string vendor = 1;
+  string name = 2;
+  int64 vram_bytes = 3;
+}
+
+message DriverInfo {
+  // Driver name, e.g. "ollama", "whispercpp".
+  string name = 1;
+  // Backend version, e.g. "0.40.21".
+  string version = 2;
+  bool healthy = 3;
+  // Human-readable health detail (error when unhealthy).
+  string message = 4;
+  // Capabilities the driver can serve: chat, completion, vision, embeddings,
+  // ocr, stt, tools.
+  repeated string capabilities = 5;
+}
+
+enum DeploymentPhase {
+  DEPLOYMENT_PHASE_UNSPECIFIED = 0;
+  // Accepted, waiting for a worker / admission.
+  DEPLOYMENT_PHASE_PENDING = 1;
+  // Model is being pulled / downloaded / verified (see progress fields).
+  DEPLOYMENT_PHASE_PULLING = 2;
+  // Model present and verified; inference can be routed to the node.
+  DEPLOYMENT_PHASE_READY = 3;
+  // Ensure failed; message holds the reason. The agent keeps retrying with
+  // backoff unless the failure is permanent (e.g. digest mismatch, disk budget).
+  DEPLOYMENT_PHASE_FAILED = 4;
+  // Remove in progress.
+  DEPLOYMENT_PHASE_REMOVING = 5;
+  // Removal finished; the dashboard may delete the deployment row. Also sent
+  // in reply to a Remove for an unknown deployment id.
+  DEPLOYMENT_PHASE_REMOVED = 6;
+}
+
+message DeploymentStatus {
+  string deployment_id = 1;
+  DeploymentPhase phase = 2;
+  // Download progress while PULLING; 0 when unknown.
+  int64 progress_bytes = 3;
+  int64 total_bytes = 4;
+  string message = 5;
+  // Deployment.revision the status refers to.
+  uint64 revision = 6;
+}
+
+// Heartbeat is sent every 15 seconds.
+message Heartbeat {
+  int64 ram_used_bytes = 1;
+  int64 vram_used_bytes = 2;
+  // Bytes used by models managed by this agent.
+  int64 disk_used_bytes = 3;
+  int64 disk_free_bytes = 4;
+  repeated LoadedModel loaded_models = 5;
+  // Current driver health (same shape as in Hello).
+  repeated DriverInfo drivers = 6;
+}
+
+message LoadedModel {
+  string driver = 1;
+  // Driver-specific model name (ollama name or whisper file name).
+  string model = 2;
+  int64 size_bytes = 3;
+  int64 vram_bytes = 4;
+  // When the driver will unload the model; unset = never / unknown.
+  google.protobuf.Timestamp expires_at = 5;
+}
+
+// RenewRequest asks for a new node certificate (sent when < 30 days remain).
+message RenewRequest {
+  // PKCS#10 CSR (DER) for a NEW key pair.
+  bytes csr = 1;
+}
+
+message Pong {
+  // Echo of Ping.nonce.
+  uint64 nonce = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard -> agent
+// ---------------------------------------------------------------------------
+
+// Welcome is the first dashboard message and carries the full desired state.
+message Welcome {
+  string node_id = 1;
+  uint64 revision = 2;
+  Limits limits = 3;
+  repeated Deployment deployments = 4;
+}
+
+// Apply creates or updates (idempotently) one deployment.
+message Apply {
+  uint64 revision = 1;
+  Deployment deployment = 2;
+}
+
+// Remove deletes one deployment. The agent replies with DeploymentStatus
+// REMOVING and finally REMOVED.
+message Remove {
+  uint64 revision = 1;
+  string deployment_id = 2;
+}
+
+message SetLimits {
+  Limits limits = 1;
+}
+
+message RenewResponse {
+  // New node certificate (DER); empty when error is set.
+  bytes certificate = 1;
+  bytes ca_certificate = 2;
+  string error = 3;
+}
+
+// Ping is sent every 30 seconds; the agent answers with Pong.
+message Ping {
+  uint64 nonce = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Shared types
+// ---------------------------------------------------------------------------
+
+// Limits are resource budgets. In Welcome/SetLimits they are the effective
+// limits set by admins; in Hello they are the node.yaml ceilings.
+message Limits {
+  int64 max_ram_bytes = 1;
+  int64 max_vram_bytes = 2;
+  int64 max_disk_bytes = 3;
+  int32 max_loaded_models = 4;
+  int32 num_parallel = 5;
+  int32 cpu_threads = 6;
+}
+
+message Deployment {
+  // Deployment UUID.
+  string id = 1;
+  // Driver name: "ollama" or "whispercpp".
+  string driver = 2;
+  ModelRef model_ref = 3;
+  LoadParams load_params = 4;
+  // Template the deployment was created from (empty for custom models);
+  // informational, for logs.
+  string template_id = 5;
+  // Public slug; informational, for logs.
+  string slug = 6;
+  // Monotonic per deployment; bumped on every change.
+  uint64 revision = 7;
+  // Reserved resources (from the template snapshot); used by the agent for
+  // admission control (disk budget).
+  Requirements requirements = 8;
+}
+
+// ModelRef identifies the model artifact in a driver-specific way.
+message ModelRef {
+  oneof ref {
+    OllamaModel ollama = 1;
+    FileModel file = 2;
+  }
+}
+
+message OllamaModel {
+  // e.g. "gemma4:e4b" or "hf.co/user/repo:Q4_K_M".
+  string name = 1;
+  // Optional manifest digest "sha256:<hex>"; verified after pull when set.
+  string digest = 2;
+}
+
+message FileModel {
+  // https URL on an allowlisted host (huggingface.co).
+  string url = 1;
+  // Lowercase hex sha256 of the file; mandatory.
+  string sha256 = 2;
+  // Target file name inside the driver's models dir (no path components).
+  string filename = 3;
+}
+
+// LoadParams are load-time settings applied when the agent warms up / loads
+// the model. Unset fields use driver defaults. Request-time options are not
+// part of the control plane; the dashboard sends them with each inference
+// request.
+message LoadParams {
+  optional int32 num_ctx = 1;
+  // Layers offloaded to GPU; 0 = CPU only, -1 = auto.
+  optional int32 num_gpu = 2;
+  optional int32 num_thread = 3;
+  optional int32 num_batch = 4;
+  // Ollama duration string ("30m", "-1" = forever, "0" = unload immediately).
+  optional string keep_alive = 5;
+  optional bool use_mmap = 6;
+  optional int32 main_gpu = 7;
+  // Any other driver option, value encoded as string (JSON for non-scalars).
+  map<string, string> extra = 15;
+}
+
+message Requirements {
+  int64 ram_bytes = 1;
+  int64 vram_bytes = 2;
+  int64 disk_bytes = 3;
+}

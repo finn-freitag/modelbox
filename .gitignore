@@ -1,0 +1,22 @@
+# Build output
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Web UI build (embedded at build time)
+/web/node_modules/
+/web/dist/
+
+# Local data / secrets
+/data/
+.env
+*.pem
+!**/testdata/**/*.pem
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

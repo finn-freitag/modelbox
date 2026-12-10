@@ -1,0 +1,17 @@
+id: smollm2-135m
+name: SmolLM2 135M
+vendor: Hugging Face
+description: >-
+  Tiny instruction-tuned chat model (135M parameters). Runs on any CPU;
+  useful for tests and very simple text tasks, not for quality answers.
+license: Apache-2.0
+license_url: https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct
+capabilities: [chat, completion]
+driver: ollama
+model_ref:
+  name: "smollm2:135m"
+  digest: "sha256:9077fe9d2ae1a4a41a868836b56b8163731a8fe16621397028c2c76f838c6907"
+requirements: { ram: 512M, disk: 300M }
+defaults: { num_ctx: 2048, temperature: 0.7, keep_alive: 10m }
+limits: { num_ctx: { max: 8192 } }
+tags: [tiny, ci, english]

@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-10T14:29:27Z",
+  "templates": [
+    {
+      "id": "smollm2-135m",
+      "name": "SmolLM2 135M",
+      "vendor": "Hugging Face",
+      "description": "Tiny instruction-tuned chat model (135M parameters). Runs on any CPU; useful for tests and very simple text tasks, not for quality answers.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct",
+      "capabilities": [
+        "chat",
+        "completion"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "smollm2:135m",
+        "digest": "sha256:9077fe9d2ae1a4a41a868836b56b8163731a8fe16621397028c2c76f838c6907"
+      },
+      "requirements": {
+        "ram_bytes": 536870912,
+        "disk_bytes": 314572800
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 2048,
+        "temperature": 0.7
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 8192
+        }
+      },
+      "tags": [
+        "tiny",
+        "ci",
+        "english"
+      ]
+    },
+    {
+      "id": "whisper-tiny-en",
+      "name": "Whisper tiny.en (q5_1)",
+      "vendor": "OpenAI",
+      "description": "Smallest English-only Whisper speech-to-text model, 5-bit quantized for whisper.cpp. Fast on CPU; accuracy is limited.",
+      "license": "MIT",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "capabilities": [
+        "stt"
+      ],
+      "driver": "whispercpp",
+      "model_ref": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+        "sha256": "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b",
+        "filename": "ggml-tiny.en-q5_1.bin"
+      },
+      "requirements": {
+        "ram_bytes": 419430400,
+        "disk_bytes": 33554432
+      },
+      "defaults": {
+        "language": "en"
+      },
+      "limits": {
+        "language": {
+          "fixed": true
+        }
+      },
+      "tags": [
+        "tiny",
+        "ci",
+        "english"
+      ]
+    }
+  ]
+}
