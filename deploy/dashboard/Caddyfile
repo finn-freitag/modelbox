@@ -1,0 +1,15 @@
+# Automatic HTTPS for the modelbox dashboard (compose profile "caddy").
+# MODELBOX_DOMAIN must resolve to this host; set MODELBOX_PUBLIC_URL=https://<domain>.
+{$MODELBOX_DOMAIN} {
+	reverse_proxy dashboard:8080 {
+		# Token streaming (SSE / NDJSON): flush immediately.
+		flush_interval -1
+		transport http {
+			read_timeout 15m
+			write_timeout 15m
+		}
+	}
+	request_body {
+		max_size 110MB
+	}
+}

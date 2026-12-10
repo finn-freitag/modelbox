@@ -48,7 +48,7 @@ func TestHTTPAuthAndAuthz(t *testing.T) {
 	inst.login("inst@example.com", "initial password 1")
 
 	cases := []struct {
-		method, path       string
+		method, path      string
 		admin, inst, user int
 	}{
 		{"GET", "/api/v1/users", 200, 200, 403},

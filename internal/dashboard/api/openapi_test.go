@@ -29,7 +29,7 @@ func TestEveryRouteDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, _ := url.Parse("http://localhost:8080")
-	a := New(nil, nil, http.NotFoundHandler(), nil, &config.Config{PublicURL: u}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a := New(nil, nil, http.NotFoundHandler(), http.NotFoundHandler(), &config.Config{PublicURL: u}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	registered := map[string]bool{}
 	for _, r := range a.Routes() {
 		key := strings.ToLower(r.Method) + " " + r.Path

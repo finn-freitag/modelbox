@@ -1,0 +1,12 @@
+# Build context for Dockerfile (dashboard) and Dockerfile.node.
+.git
+**/node_modules
+web/dist
+web/dist-mock
+internal/dashboard/ui/dist/*
+!internal/dashboard/ui/dist/.gitkeep
+.env
+**/.env
+data/
+*.pem
+*.test

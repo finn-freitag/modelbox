@@ -96,15 +96,20 @@ func (a *API) registerRoutes() {
 		}
 	}
 
-	// Unknown API paths get JSON 404s; everything else is the SPA.
-	notFound := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteError(w, r, nil, apierr.New(apierr.NotFound, "no such endpoint"))
-	})
-	a.mux.Handle("/api/", notFound)
-	a.mux.Handle("/v1/", notFound)
-	if a.UI != nil {
-		a.mux.Handle("GET /", a.UI)
-	}
+	// Fallback: unknown API paths get JSON 404s, everything else is the SPA.
+	ui := a.UI
+	a.mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isAPIPath(r.URL.Path) || ui == nil {
+			httpx.WriteError(w, r, nil, apierr.New(apierr.NotFound, "no such endpoint"))
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			httpx.WriteError(w, r, nil, apierr.New(apierr.MethodNotAllowed, "method not allowed"))
+			return
+		}
+		ui.ServeHTTP(w, r)
+	}))
 }
 
 // ---------------------------------------------------------------- system

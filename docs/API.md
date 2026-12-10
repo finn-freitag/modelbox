@@ -1,0 +1,160 @@
+# modelbox dashboard: API and configuration
+
+The machine-readable contract is [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1; a test fails if a route is missing
+from it). This page is the human overview: surfaces, authentication, examples, errors, streaming, MCP and the
+dashboard configuration.
+
+## Surfaces
+
+| Prefix | Purpose | Credentials |
+|---|---|---|
+| `/api/v1/...` | management (web UI, automation) | session cookie + CSRF header, or API key with scope `manage` (owner installer/admin) |
+| `/api/v1/models/...` | native per-model inference | API key with scope `inference`, or session cookie + CSRF header (web UI playground) |
+| `/v1/...` | OpenAI-compatible inference | API key with scope `inference` |
+| `/mcp`, `/mcp/{slug}` | Model Context Protocol (Streamable HTTP) | API key with scope `mcp` |
+| `/healthz`, `/api/v1/info` | health, public instance info | none |
+| `:7443` (gRPC, mTLS) | node control plane (`Enrollment`, `Control`) | enrollment token / node certificate |
+
+## Authentication
+
+- **Sessions.** `POST /api/v1/auth/login` sets `mbx_session` (HttpOnly, SameSite=Lax, Secure for https public URLs;
+  256-bit random, stored as sha256; idle timeout `MODELBOX_SESSION_IDLE`, absolute `MODELBOX_SESSION_MAX_AGE`).
+  Every cookie-authenticated POST/PUT/PATCH/DELETE (including login) must send `X-Modelbox-CSRF: 1` and an `Origin`
+  (or `Referer`) equal to `MODELBOX_PUBLIC_URL`'s origin, otherwise `403 csrf`. Logins are rate limited per client
+  IP (10 failures / 15 min) and per account (5 / 15 min); `X-Forwarded-For` is only honoured from
+  `MODELBOX_TRUSTED_PROXIES`. Passwords: at least 12 characters, argon2id.
+- **Forced password change.** The bootstrap admin with a generated password and users whose password an admin reset
+  have `must_change_password: true`; until they change it, sessions may only call `auth/me`, `auth/logout` and
+  `auth/change-password`.
+- **API keys** (`mbx_` + 43 base62 chars) are created in the UI (`POST /api/v1/api-keys`, session only, shown once,
+  stored as sha256 + 8-char display prefix). Send `Authorization: Bearer mbx_...` or `x-api-key: mbx_...`, never in
+  URLs. Scopes: `inference`, `mcp`, `manage` (`manage` needs role installer or admin). Model scope: `all_models` or
+  a list of deployment ids. Effective access is evaluated per request: *key model scope ∩ models the owner can use
+  right now* (admins: all; others: deployments marked `available_to_all`, granted to them, or created by them).
+  Optional expiry and per-key rate limit (requests/minute; default from the `default_rate_limit_per_minute`
+  setting).
+
+Roles: `user` (use granted models, own keys/usage) < `installer` (+ catalog, deployments they create, custom models,
+nodes read-only) < `admin` (+ users, nodes, enrollment tokens, settings, audit log, everything).
+
+## Examples
+
+```sh
+KEY=mbx_...; BASE=https://modelbox.example.com
+
+# OpenAI-compatible (any OpenAI SDK: base_url=$BASE/v1, api_key=$KEY, model=<deployment slug>)
+curl -s $BASE/v1/chat/completions -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
+  "model": "gemma4-e4b", "messages": [{"role": "user", "content": "Summarize: ..."}],
+  "temperature": 0.2, "options": {"num_ctx": 16384}, "stream": true, "stream_options": {"include_usage": true}}'
+
+curl -s $BASE/v1/embeddings -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"model": "bge-m3", "input": ["first text", "second text"]}'
+
+curl -s $BASE/v1/audio/transcriptions -H "Authorization: Bearer $KEY" \
+  -F model=whisper-base -F file=@meeting.m4a -F language=de -F response_format=srt
+
+# Native API: every driver option via "options" (see GET /api/v1/models/{slug}/schema)
+curl -s $BASE/api/v1/models/glm-ocr/ocr -H "Authorization: Bearer $KEY" -F file=@scan.png
+curl -s $BASE/api/v1/models/qwen3-4b/chat -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Hi"}],"options":{"think":false,"num_predict":200}}'
+```
+
+## Options
+
+Each deployment accepts the driver's options (ollama: `num_ctx`, `num_predict`, `temperature`, `top_k`, `top_p`,
+`min_p`, `repeat_penalty`, `seed`, `stop`, `keep_alive`, `think`, `format`, ...; whisper.cpp: `language`,
+`translate`, `temperature`, `beam_size`, `best_of`, `prompt`, `response_format`, ...). Merge order: template
+defaults → deployment defaults → request `options`. Bounds = schema ∩ template limits ∩ deployment limits ∩ node
+ceilings (e.g. `num_thread` ≤ the node's `cpu_threads`). Request values outside the bounds, options that do not apply
+to the endpoint, unknown options (the error lists the allowed ones) and changes to `fixed` options are rejected with
+`400 invalid_option`; inherited defaults are clamped. `GET /api/v1/models/{slug}/schema` returns the JSON Schema with
+the effective defaults and bounds. On `/v1` the usual OpenAI fields map to these options (`max_tokens` →
+`num_predict`, `response_format` → `format`, `reasoning_effort` → `think`, ...), plus an `options` object.
+
+OCR: the template's fixed prompt (e.g. GLM-OCR `Text Recognition:`) is sent as the **user** message text with the
+image (raw-template OCR models ignore system messages); custom prompts are only accepted for models without one.
+PDF input is not supported in v1 (render pages to PNG/JPEG first).
+
+## Errors
+
+- `/api/v1` and `/mcp`: `{"error": "<message>", "code": "<code>", "request_id": "...", "details": {...}}`.
+- `/v1`: `{"error": {"message", "type", "param", "code"}}` (OpenAI envelope, same `code` values).
+- Codes: `unauthorized` 401, `forbidden` 403, `csrf` 403, `not_found` 404, `validation` 400, `invalid_option` 400,
+  `conflict` 409, `no_capacity` 409 (`details.reasons` per node), `payload_too_large` 413,
+  `unsupported_media_type` 415, `rate_limited` 429 (+ `Retry-After`), `upstream_error` 502, `unavailable` 503
+  (+ `Retry-After`; deployment not ready, node offline/revoked/unreachable), `upstream_timeout` 504, `internal` 500
+  (details only in the server log, correlate via `X-Request-Id`). Models the key cannot use are `404`.
+
+## Streaming
+
+- `/v1` with `stream: true`: `text/event-stream`, `data: <chunk>` per token batch (flushed immediately), `: ping`
+  comments every 15 s, final `data: [DONE]`; with `stream_options.include_usage` a usage chunk with empty `choices`
+  precedes it. A failure after the stream started is sent as `data: {"error": {...}}` and the stream ends without
+  `[DONE]`. Tool calls arrive as complete `delta.tool_calls` entries.
+- Native API with `stream: true`: `application/x-ndjson`, one object per line, final line `done: true` with `usage`
+  and `timings`, or `{"error", "code"}`.
+- Closing the connection cancels generation on the node. Reverse proxies must not buffer (`X-Accel-Buffering: no` is
+  set; Caddy: `flush_interval -1`).
+- `GET /api/v1/events` (session): SSE `deployment` (full deployment object), `deployment.deleted`, `node`,
+  `node.deleted`, `catalog`, `hello`; `: ping` every 15 s.
+
+## MCP
+
+`/mcp/{slug}` exposes one model's tools (`chat`, `complete`, `embed`, `similarity`, `ocr`, `transcribe` according
+to its capabilities); `/mcp` exposes the same tools with a `model` argument plus `list_models`. Stateless Streamable
+HTTP served by the official Go SDK (protocol 2026-07-28 and older versions). Each tool's `options` property carries
+the adjustable options. Binary inputs are base64 (cap: setting `max_binary_input_bytes`, default 20 MiB); `url`
+inputs exist only when an admin enables `allow_url_fetch` (https, public addresses only). Foreign `Origin` → 403.
+
+Client configuration example:
+
+```json
+{ "mcpServers": { "modelbox": { "type": "http", "url": "https://modelbox.example.com/mcp",
+  "headers": { "Authorization": "Bearer mbx_..." } } } }
+```
+
+## Configuration
+
+The dashboard is configured only through environment variables; runtime settings (custom models, URL fetch,
+binary size cap, default rate limit) are edited by admins in the UI (`/api/v1/settings`).
+
+| Variable | Default | Description |
+|---|---|---|
+| `MODELBOX_DATABASE_URL` | – (required) | PostgreSQL URL, e.g. `postgres://modelbox:pw@postgres:5432/modelbox?sslmode=disable`. |
+| `MODELBOX_PUBLIC_URL` | `http://localhost:8080` | External URL (Origin/CSRF checks, cookie `Secure`, HSTS, MCP Origin check). |
+| `MODELBOX_LISTEN` | `:8080` | HTTP listen address (UI, APIs). Plain HTTP; terminate TLS in a reverse proxy. |
+| `MODELBOX_GRPC_LISTEN` | `:7443` | gRPC control plane (TLS 1.3, mTLS for nodes). |
+| `MODELBOX_GRPC_ENDPOINT` | `<public host>:<grpc port>` | Endpoint shown to admins for node configuration; its host is added to the gRPC certificate. |
+| `MODELBOX_PUBLIC_HOSTS` | – | Extra DNS names / IPs (comma-separated) for the gRPC server certificate (identity is checked by CA + CN/URI, hosts are informational). |
+| `MODELBOX_DATA_DIR` | `/data` | Persistent data; the CA lives in `<data>/pki` (`ca.pem`, `ca-key.pem`, 0600). **Back it up**: losing it requires re-enrolling all nodes. |
+| `MODELBOX_ADMIN_EMAIL` | `admin@localhost` | First admin (only when no user exists). |
+| `MODELBOX_ADMIN_PASSWORD` | – | First admin password (≥ 12 chars). If empty, a random password is printed once to stderr and must be changed at first login. |
+| `MODELBOX_TRUSTED_PROXIES` | – | CIDRs/IPs whose `X-Forwarded-For` is trusted (client IP for rate limiting and audit). |
+| `MODELBOX_CATALOG_URLS` | – | Extra catalog.json sources (https, comma-separated, later override earlier; validated like the embedded catalog; last good copy kept). |
+| `MODELBOX_COOKIE_SECURE` | `auto` | `auto` (Secure if the public URL is https), `true`, `false`. |
+| `MODELBOX_SESSION_IDLE` | `24h` | Session idle timeout. |
+| `MODELBOX_SESSION_MAX_AGE` | `336h` | Absolute session lifetime. |
+| `MODELBOX_MAX_BODY_BYTES` | `1M` | Management request body limit. |
+| `MODELBOX_MAX_INFERENCE_BODY_BYTES` | `32M` | JSON inference body limit (base64 images); also the MCP request limit. |
+| `MODELBOX_MAX_UPLOAD_BYTES` | `100M` | Multipart upload limit (audio). |
+| `MODELBOX_INFERENCE_TIMEOUT` | `10m` | Maximum duration of one inference request. |
+| `MODELBOX_BOOTSTRAP_ENROLL_TOKEN` | – | Pre-shared secret (32 random bytes, unpadded base64url, 43 chars) registered once as a single-use, 24 h enrollment token for a co-located node (all-in-one compose). |
+| `MODELBOX_BOOTSTRAP_ENROLL_TOKEN_FILE` | – | Where the full bootstrap token (`mbx1.<fingerprint>.<secret>`) is written (0600) for the local node. |
+| `MODELBOX_DB_CONNECT_TIMEOUT` | `60s` | How long to wait for PostgreSQL at start. |
+| `MODELBOX_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
+| `MODELBOX_LOG_FORMAT` | `text` | `text` or `json`. |
+
+Sizes accept `K`/`M`/`G` (binary) suffixes, durations Go syntax (`90s`, `12h`).
+
+## Operational notes
+
+- Single instance: login/key rate limits, node sessions and the SSE broker are in memory.
+- The dashboard re-issues its gRPC server and inference client certificates at start and daily (1-year validity);
+  node certificates (90 days) renew automatically over the control stream; the previous node certificate stays
+  valid for 10 minutes after a renewal.
+- Revocation (`POST /api/v1/nodes/{id}/revoke`) disconnects the node immediately and is enforced on every
+  inference request (certificate serial of the serving connection vs. database). Re-enroll a revoked node with an
+  enrollment token created with its `node_id` (keeps its deployments).
+- Usage is aggregated in memory and flushed every 30 s (and at shutdown) to hourly rows.
+- `modelbox-dashboard healthcheck` probes `/healthz` (database ping) for container health checks;
+  `modelbox-dashboard version` prints the version.

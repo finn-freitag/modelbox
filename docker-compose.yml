@@ -1,0 +1,176 @@
+# modelbox all-in-one quickstart: dashboard + PostgreSQL + one local node with
+# Ollama and whisper.cpp on a single host.
+#
+#   cat > .env <<ENV
+#   POSTGRES_PASSWORD=$(openssl rand -hex 24)
+#   MODELBOX_BOOTSTRAP_ENROLL_TOKEN=$(head -c32 /dev/urandom | basenc --base64url | tr -d =)
+#   MODELBOX_PUBLIC_URL=http://localhost:8080
+#   MODELBOX_ADMIN_EMAIL=admin@example.com
+#   ENV
+#   chmod 600 .env
+#   docker compose up -d
+#   docker compose logs dashboard | grep -A3 "first admin"   # one-time password if none was set
+#
+# Local node auto-enrollment: MODELBOX_BOOTSTRAP_ENROLL_TOKEN is the secret part of
+# an enrollment token. The dashboard registers it ONCE (only its hash is stored; a
+# token with that hash is never created again, even after it was used or expired),
+# valid for 24 h and single-use (atomic consumption), and writes the full token
+# (mbx1.<CA fingerprint>.<secret>) to the internal "bootstrap" volume, which only
+# the node mounts (read-only). After the node enrolled the value is useless; you
+# may remove it from .env. Never reuse it across installations.
+#
+# Only the dashboard publishes ports (8080 HTTP, 7443 gRPC for further nodes). The
+# node's inference port 7444 is reachable only on the internal "mesh" network.
+# For HTTPS put a reverse proxy in front (see deploy/dashboard, Caddy profile).
+
+name: modelbox
+
+services:
+  dashboard:
+    image: ghcr.io/finn-freitag/modelbox-dashboard:${MODELBOX_VERSION:-latest}
+    build: { context: ., dockerfile: Dockerfile }
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MODELBOX_DATABASE_URL: postgres://modelbox:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/modelbox?sslmode=disable
+      MODELBOX_PUBLIC_URL: ${MODELBOX_PUBLIC_URL:-http://localhost:8080}
+      MODELBOX_PUBLIC_HOSTS: dashboard,${MODELBOX_PUBLIC_HOSTS:-}
+      MODELBOX_ADMIN_EMAIL: ${MODELBOX_ADMIN_EMAIL:-admin@localhost}
+      MODELBOX_ADMIN_PASSWORD: ${MODELBOX_ADMIN_PASSWORD:-}
+      MODELBOX_BOOTSTRAP_ENROLL_TOKEN: ${MODELBOX_BOOTSTRAP_ENROLL_TOKEN:-}
+      MODELBOX_BOOTSTRAP_ENROLL_TOKEN_FILE: /bootstrap/node-token
+      MODELBOX_TRUSTED_PROXIES: ${MODELBOX_TRUSTED_PROXIES:-}
+      MODELBOX_LOG_LEVEL: ${MODELBOX_LOG_LEVEL:-info}
+    volumes:
+      - dashboard-data:/data
+      - bootstrap:/bootstrap
+    ports:
+      - "${MODELBOX_HTTP_PORT:-8080}:8080"
+      - "${MODELBOX_GRPC_PORT:-7443}:7443"
+    networks: [web, db, mesh]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${DASHBOARD_MEM_LIMIT:-512m}
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: modelbox
+      POSTGRES_DB: modelbox
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [db]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U modelbox -d modelbox"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+
+  node:
+    image: ghcr.io/finn-freitag/modelbox-node:${MODELBOX_VERSION:-latest}
+    build: { context: ., dockerfile: Dockerfile.node }
+    restart: unless-stopped
+    depends_on:
+      dashboard:
+        condition: service_healthy
+    environment:
+      MODELBOX_NODE_DASHBOARD: dashboard:7443
+      MODELBOX_NODE_ENROLL_TOKEN_FILE: /bootstrap/node-token
+      MODELBOX_NODE_ADVERTISE_URL: https://node:7444
+      MODELBOX_NODE_DRIVERS: ollama,whispercpp
+      MODELBOX_NODE_OLLAMA_URL: http://ollama:11434
+      MODELBOX_NODE_WHISPERCPP_URL: http://whisper:8080
+      MODELBOX_NODE_WHISPERCPP_MODELS_DIR: /models/whisper
+      MODELBOX_NODE_DISK_PATH: /models/whisper
+      MODELBOX_NODE_LIMITS_RAM: ${MODELBOX_NODE_LIMITS_RAM:-0}
+      MODELBOX_NODE_LIMITS_DISK: ${MODELBOX_NODE_LIMITS_DISK:-0}
+      MODELBOX_NODE_LIMITS_CPU_THREADS: ${MODELBOX_NODE_LIMITS_CPU_THREADS:-0}
+      MODELBOX_NODE_LIMITS_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-2}
+      MODELBOX_NODE_LIMITS_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}
+    volumes:
+      - node-data:/data
+      - whisper-models:/models/whisper
+      - bootstrap:/bootstrap:ro
+    networks: [mesh, drivers, uplink]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${NODE_MEM_LIMIT:-256m}
+
+  ollama:
+    image: ollama/ollama:0.40.21
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-2}
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-4096}
+      OLLAMA_FLASH_ATTENTION: ${OLLAMA_FLASH_ATTENTION:-1}
+      OLLAMA_KV_CACHE_TYPE: ${OLLAMA_KV_CACHE_TYPE:-q8_0}
+    volumes:
+      - ollama-models:/root/.ollama
+    tmpfs: [/tmp]
+    networks: [drivers, ollama-egress]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${OLLAMA_MEM_LIMIT:-4g}
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main-96ec4d9823e9d0211944172da35f9f29134af990
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      WHISPER_THREADS: ${WHISPER_THREADS:-4}
+    # Waits for the first model the agent downloads (see deploy/node/docker-compose.yml).
+    command:
+      - |
+        dir=/models/whisper
+        while :; do
+          m=$$(ls -1 "$$dir"/*.bin "$$dir"/*.gguf 2>/dev/null | head -n 1)
+          [ -n "$$m" ] && break
+          sleep 5
+        done
+        exec whisper-server -m "$$m" --host 0.0.0.0 --port 8080 --convert --tmp-dir /tmp -t "$$WHISPER_THREADS"
+    volumes:
+      - whisper-models:/models/whisper:ro
+    tmpfs: [/tmp]
+    networks: [drivers]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${WHISPER_MEM_LIMIT:-2g}
+
+networks:
+  web: {}            # published dashboard ports
+  db:
+    internal: true   # dashboard <-> postgres
+  mesh:
+    internal: true   # dashboard <-> node (gRPC 7443 dialed by the node, inference 7444 dialed by the dashboard)
+  drivers:
+    internal: true   # node <-> ollama / whisper
+  ollama-egress: {}  # Ollama model pulls only
+  uplink: {}         # node: whisper model downloads from huggingface.co
+
+volumes:
+  dashboard-data: {}
+  postgres-data: {}
+  bootstrap: {}
+  node-data: {}
+  ollama-models: {}
+  whisper-models: {}

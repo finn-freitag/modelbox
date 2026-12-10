@@ -1,0 +1,95 @@
+# modelbox dashboard: dashboard + PostgreSQL (+ optional Caddy for automatic HTTPS)
+#
+#   cp .env.example .env && $EDITOR .env     # set POSTGRES_PASSWORD, MODELBOX_PUBLIC_URL, ...
+#   docker compose up -d                     # dashboard on :8080 (put your own TLS proxy in front)
+#   docker compose --profile caddy up -d     # or: Caddy terminates TLS on :443 (needs DNS for MODELBOX_DOMAIN)
+#
+# Ports: 8080 (HTTP; bind it to 127.0.0.1 via MODELBOX_HTTP_BIND when Caddy is used),
+#        7443 (gRPC control plane, mTLS; nodes dial it), 80/443 (Caddy profile).
+# PostgreSQL is only on the internal "db" network. No Docker socket is mounted.
+
+name: modelbox-dashboard
+
+services:
+  dashboard:
+    image: ghcr.io/finn-freitag/modelbox-dashboard:${MODELBOX_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MODELBOX_DATABASE_URL: postgres://modelbox:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/modelbox?sslmode=disable
+      MODELBOX_PUBLIC_URL: ${MODELBOX_PUBLIC_URL:?set MODELBOX_PUBLIC_URL in .env}
+      MODELBOX_PUBLIC_HOSTS: ${MODELBOX_PUBLIC_HOSTS:-}
+      MODELBOX_GRPC_ENDPOINT: ${MODELBOX_GRPC_ENDPOINT:-}
+      MODELBOX_ADMIN_EMAIL: ${MODELBOX_ADMIN_EMAIL:-admin@localhost}
+      MODELBOX_ADMIN_PASSWORD: ${MODELBOX_ADMIN_PASSWORD:-}
+      MODELBOX_TRUSTED_PROXIES: ${MODELBOX_TRUSTED_PROXIES:-172.30.81.0/24}
+      MODELBOX_CATALOG_URLS: ${MODELBOX_CATALOG_URLS:-}
+      MODELBOX_COOKIE_SECURE: ${MODELBOX_COOKIE_SECURE:-auto}
+      MODELBOX_LOG_LEVEL: ${MODELBOX_LOG_LEVEL:-info}
+      MODELBOX_LOG_FORMAT: ${MODELBOX_LOG_FORMAT:-text}
+      MODELBOX_MAX_UPLOAD_BYTES: ${MODELBOX_MAX_UPLOAD_BYTES:-100M}
+    volumes:
+      - dashboard-data:/data
+    ports:
+      - "${MODELBOX_HTTP_BIND:-0.0.0.0}:${MODELBOX_HTTP_PORT:-8080}:8080"
+      - "${MODELBOX_GRPC_PORT:-7443}:7443"
+    networks: [web, db]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${DASHBOARD_MEM_LIMIT:-512m}
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: modelbox
+      POSTGRES_DB: modelbox
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [db]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U modelbox -d modelbox"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+
+  caddy:
+    image: caddy:2.10-alpine
+    profiles: [caddy]
+    restart: unless-stopped
+    depends_on: [dashboard]
+    environment:
+      MODELBOX_DOMAIN: ${MODELBOX_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [web]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  # Fixed subnet so MODELBOX_TRUSTED_PROXIES can name the Caddy container's network.
+  web:
+    ipam:
+      config:
+        - subnet: 172.30.81.0/24
+  db:
+    internal: true
+
+volumes:
+  dashboard-data: {}
+  postgres-data: {}
+  caddy-data: {}
+  caddy-config: {}
