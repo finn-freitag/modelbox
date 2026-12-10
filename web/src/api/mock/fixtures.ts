@@ -16,11 +16,11 @@ export const tpl = (id: string) => {
 }
 
 export const users: User[] = [
-  { id: '0b9c2f4e-0000-4000-8000-000000000001', email: 'admin@example.com', name: 'Alex Admin', role: 'admin', disabled: false, created_at: ago(86400 * 40), last_login_at: ago(120) },
-  { id: '0b9c2f4e-0000-4000-8000-000000000002', email: 'installer@example.com', name: 'Ingrid Installer', role: 'installer', disabled: false, created_at: ago(86400 * 30), last_login_at: ago(3600 * 5) },
-  { id: '0b9c2f4e-0000-4000-8000-000000000003', email: 'user@example.com', name: 'Uma User', role: 'user', disabled: false, created_at: ago(86400 * 20), last_login_at: ago(86400) },
-  { id: '0b9c2f4e-0000-4000-8000-000000000004', email: 'ben@example.com', name: 'Ben Berger', role: 'user', disabled: false, created_at: ago(86400 * 2), last_login_at: null },
-  { id: '0b9c2f4e-0000-4000-8000-000000000005', email: 'former@example.com', name: 'Former Colleague', role: 'user', disabled: true, created_at: ago(86400 * 200), last_login_at: ago(86400 * 90) },
+  { id: '0b9c2f4e-0000-4000-8000-000000000001', email: 'admin@example.com', name: 'Alex Admin', role: 'admin', disabled: false, must_change_password: false, created_at: ago(86400 * 40), last_login_at: ago(120) },
+  { id: '0b9c2f4e-0000-4000-8000-000000000002', email: 'installer@example.com', name: 'Ingrid Installer', role: 'installer', disabled: false, must_change_password: false, created_at: ago(86400 * 30), last_login_at: ago(3600 * 5) },
+  { id: '0b9c2f4e-0000-4000-8000-000000000003', email: 'user@example.com', name: 'Uma User', role: 'user', disabled: false, must_change_password: false, created_at: ago(86400 * 20), last_login_at: ago(86400) },
+  { id: '0b9c2f4e-0000-4000-8000-000000000004', email: 'ben@example.com', name: 'Ben Berger', role: 'user', disabled: false, must_change_password: false, created_at: ago(86400 * 2), last_login_at: null },
+  { id: '0b9c2f4e-0000-4000-8000-000000000005', email: 'former@example.com', name: 'Former Colleague', role: 'user', disabled: true, must_change_password: false, created_at: ago(86400 * 200), last_login_at: ago(86400 * 90) },
 ]
 export const [ADMIN, INSTALLER, USER] = users
 

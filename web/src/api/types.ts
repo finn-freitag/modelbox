@@ -48,6 +48,8 @@ export interface User {
   name: string
   role: Role
   disabled: boolean
+  /** Set for the bootstrap admin with a generated password and after an admin reset. */
+  must_change_password: boolean
   created_at: string
   updated_at?: string
   last_login_at?: string | null
@@ -73,6 +75,8 @@ export type Permission =
 
 export interface Me {
   user: User
+  /** Until changed, the server only allows auth/me, auth/logout and auth/change-password. */
+  must_change_password: boolean
   permissions: Permission[]
   settings: Settings
   auth: 'session' | 'api_key'
@@ -339,6 +343,8 @@ export interface EnrollToken {
   expires_at: string
   used_at?: string | null
   used_by_node_id?: string | null
+  /** Registered from MODELBOX_BOOTSTRAP_ENROLL_TOKEN (all-in-one setup). */
+  bootstrap?: boolean
 }
 
 export interface EnrollTokenCreate {

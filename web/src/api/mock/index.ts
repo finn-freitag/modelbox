@@ -63,6 +63,7 @@ const PERMS: Record<Role, Permission[]> = {
 }
 const me = (u: User): Me => ({
   user: u,
+  must_change_password: u.must_change_password,
   permissions: PERMS[u.role].filter((p) => p !== 'custom_models.create' || settings.allow_custom_models),
   settings,
   auth: 'session',
@@ -471,7 +472,7 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
     need('admin')
     if (users.some((x) => x.email === b.email)) fail(409, 'conflict', 'a user with this e-mail already exists', { fields: { email: 'already exists' } })
     if (String(b.password ?? '').length < 12) fail(400, 'validation', 'password must be at least 12 characters', { fields: { password: 'at least 12 characters' } })
-    const nu: User = { id: uuid(), email: String(b.email), name: String(b.name ?? ''), role: b.role as Role, disabled: false, created_at: now(), last_login_at: null }
+    const nu: User = { id: uuid(), email: String(b.email), name: String(b.name ?? ''), role: b.role as Role, disabled: false, must_change_password: false, created_at: now(), last_login_at: null }
     users.push(nu)
     return ok(nu)
   }

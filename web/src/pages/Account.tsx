@@ -6,8 +6,8 @@ import { Card, Dl, Field, PageHead } from '../components/ui'
 import { useToast } from '../components/toast'
 import { errorMessage, formatDateTime } from '../lib/format'
 
-export function Account() {
-  const { me } = useAuth()
+/** Password change form, used on the account page and for the forced change after login. */
+export function ChangePasswordForm({ onChanged, autoFocus }: { onChanged?: () => void; autoFocus?: boolean }) {
   const toast = useToast()
   const [cur, setCur] = useState('')
   const [next, setNext] = useState('')
@@ -29,6 +29,7 @@ export function Account() {
       setCur('')
       setNext('')
       setRep('')
+      onChanged?.()
     } catch (err) {
       if (err instanceof ApiError && err.details?.fields) setErrors(err.details.fields)
       toast(errorMessage(err), 'error')
@@ -37,6 +38,28 @@ export function Account() {
     }
   }
 
+  return (
+    <form className="stack" onSubmit={submit} noValidate>
+      <Field label="Current password" error={errors.current_password}>
+        <input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} required autoFocus={autoFocus} />
+      </Field>
+      <Field label="New password" hint="At least 12 characters. A passphrase is easiest to remember." error={errors.new_password}>
+        <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} minLength={12} required />
+      </Field>
+      <Field label="Repeat new password" error={errors.repeat}>
+        <input type="password" autoComplete="new-password" value={rep} onChange={(e) => setRep(e.target.value)} required />
+      </Field>
+      <div>
+        <button className="btn btn-primary" disabled={busy || !cur || !next}>
+          {busy && <Loader2 size={14} className="spin" />} Change password
+        </button>
+      </div>
+    </form>
+  )
+}
+
+export function Account() {
+  const { me } = useAuth()
   return (
     <div className="page page-narrow">
       <PageHead title="Account" />
@@ -51,22 +74,7 @@ export function Account() {
         />
       </Card>
       <Card title="Change password">
-        <form className="stack" onSubmit={submit} noValidate>
-          <Field label="Current password" error={errors.current_password}>
-            <input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} required />
-          </Field>
-          <Field label="New password" hint="At least 12 characters. A passphrase is easiest to remember." error={errors.new_password}>
-            <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} minLength={12} required />
-          </Field>
-          <Field label="Repeat new password" error={errors.repeat}>
-            <input type="password" autoComplete="new-password" value={rep} onChange={(e) => setRep(e.target.value)} required />
-          </Field>
-          <div>
-            <button className="btn btn-primary" disabled={busy || !cur || !next}>
-              {busy && <Loader2 size={14} className="spin" />} Change password
-            </button>
-          </div>
-        </form>
+        <ChangePasswordForm />
       </Card>
     </div>
   )
