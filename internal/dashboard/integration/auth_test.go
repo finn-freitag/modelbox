@@ -153,8 +153,9 @@ func TestHTTPAuthAndAuthz(t *testing.T) {
 	if st, _, _ := k.do("GET", "/api/v1/deployments", nil); st != 403 {
 		t.Fatal("inference key used for management")
 	}
-	if st, _, _ := k.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}); st != 401 {
-		t.Fatalf("inference key accepted on MCP: %d", st)
+	if st, _, _ := k.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}); st != 403 {
+		// Valid key without scope mcp: 403 insufficient_scope (401 is for invalid keys).
+		t.Fatalf("inference key on MCP: want 403, got %d", st)
 	}
 	// Revoke grant → access gone immediately.
 	if _, err := e.core.UpdateDeployment(ctx, me, d1.ID, core.DeploymentUpdate{Grants: &[]string{}}); err != nil {
