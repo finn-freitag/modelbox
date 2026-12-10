@@ -187,7 +187,7 @@ Roles (enum stored as text with Go-side validation, extensible): `user` < `insta
 - **admin**: + users & roles, nodes (enroll tokens, limits, revoke), global settings, audit log, all deployments.
 
 Auth:
-- Local accounts, bcrypt (cost 12) or argon2id. First admin created from `MODELBOX_ADMIN_EMAIL` + `MODELBOX_ADMIN_PASSWORD`
+- Local accounts, argon2id (as built; bcrypt is not used). First admin created from `MODELBOX_ADMIN_EMAIL` + `MODELBOX_ADMIN_PASSWORD`
   env on first start (or printed one-time random password to log if unset). Password min length 12.
 - Web session cookie `mbx_session`: HttpOnly, Secure (configurable for http dev), SameSite=Lax, 256-bit random, only
   sha256 stored, idle+absolute expiry. CSRF: cookie-authenticated unsafe methods require header `X-Modelbox-CSRF: 1`
@@ -233,6 +233,34 @@ auth (login/logout/me/change-password), users (admin), api-keys (own; admin can 
 deployments (list, create from template or custom, update params/defaults/limits/slug/grants, delete, status+progress via SSE `GET /api/v1/events`),
 nodes (list, get, create enroll token, update limits, revoke, delete), settings (admin), audit (admin), usage.
 OpenAPI 3.1 in `docs/openapi.yaml` — keep in sync (an integration test must at least check every route is documented).
+
+As built (dashboard: `internal/dashboard/...`, `cmd/modelbox-dashboard`; details in `docs/API.md`, `docs/openapi.yaml`):
+- **Passwords**: argon2id (PHC string, m=19 MiB, t=2, p=1), min 12 chars. Bootstrap admin without
+  `MODELBOX_ADMIN_PASSWORD` and admin password resets set `must_change_password`; until changed, sessions may only call
+  `auth/me`, `auth/logout`, `auth/change-password` (403 with `details.must_change_password`; the UI shows a
+  set-new-password screen). Changing the password ends the user's other sessions.
+- **API key scopes**: `inference` (`/v1`, `/api/v1/models/...`), `mcp` (`/mcp`), `manage` (management API; owner must be
+  installer/admin). A valid key without the needed scope gets 403 (`/mcp`: `insufficient_scope`), unknown/revoked/expired
+  keys 401, models outside key scope ∩ owner grants 404.
+- **Endpoints beyond §8**: `POST /api/v1/deployments/plan` (dry-run scheduling: candidates with reasons, selected node),
+  `GET/POST/DELETE /api/v1/enroll-tokens` (admin; token shown once), `GET /api/v1/catalog/drivers/{driver}/schema`
+  (option schema for custom models), `GET /api/v1/info` (public), `GET /healthz`.
+- **Re-enrollment**: an enrollment token created with `node_id` re-enrolls that existing (e.g. revoked) node and keeps
+  its deployments; tokens without `node_id` create a new node. `MODELBOX_BOOTSTRAP_ENROLL_TOKEN` registers one single-use
+  24 h token once (hash remembered, never re-created) for the all-in-one compose.
+- **Certificate renewal**: after a renewal the node's previous certificate serial stays valid for 10 minutes (grace for
+  in-flight connections), then only the new serial is accepted.
+- **whisper file conflicts**: deploying a whisper model whose file name is already used on the target node by another
+  deployment with a different sha256 is rejected with 409 `conflict` (the agent would otherwise fail permanently).
+  whispercpp reports itself healthy while idle (whisper-server not yet started because no model file exists), otherwise
+  the first whisper deployment could never be scheduled.
+- **OCR**: images only (PNG/JPEG/WebP via base64 or multipart); no PDF input in v1 — render pages to images first.
+- **SSE** (`GET /api/v1/events`): per-subscriber visibility and payload (deployment events carry the subscriber's
+  `can_edit`).
+- **Unsupported on `/v1`** (400 unless noted): `n` > 1, `logit_bias`, `tool_choice` objects / `"required"`, remote image
+  URLs (send data URLs), token-array or array prompts (`/v1/completions` takes one string, `/v1/embeddings` strings only),
+  `/v1/responses`, assistants, files, batches, images, moderations, audio speech (not routed). Unknown request fields
+  (e.g. `user`, `echo`, `best_of`) are ignored for SDK compatibility; `options` passes driver options.
 
 ## 9. Node agent (cmd/modelbox-node)
 
@@ -313,6 +341,12 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
 - Images: multi-stage, non-root user, read-only rootfs where possible, `no-new-privileges`, drop all caps, healthchecks, multi-arch (amd64, arm64).
 - GitHub Actions: lint (go vet, staticcheck optional), `go test -race`, web build + typecheck, catalog `-check`, govulncheck,
   build & push images to ghcr on tags/main (latest/semver/sha), CodeQL optional.
+  As built: `.github/workflows/ci.yml` (make lint, vet with integration tag, `go test -race`, integration tests against a
+  postgres service, govulncheck, web lint/typecheck/test/build on Node 22, docker build + smoke run of both images),
+  `release.yml` (buildx linux/amd64+arm64 → `ghcr.io/finn-freitag/modelbox-{dashboard,node}`, tags `latest` on main,
+  `X.Y.Z`/`X.Y` on `v*` tags, `sha-<short>`; provenance + SBOM; `packages: write` only in that job), `e2e.yml`
+  (manual + nightly `scripts/e2e.sh`), Dependabot for gomod, npm, docker, docker-compose, github-actions. All actions
+  pinned to commit SHAs.
 
 ## 11. Security requirements (non-negotiable)
 
@@ -329,3 +363,8 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
 - Unit: scheduler, option merge/clamp, catalog validation, pki/enrollment (incl. concurrent token use), authz matrix, NDJSON→SSE.
 - Integration (Go, build tag `integration`): Postgres (docker) + dashboard + agent with fake driver over real mTLS; and an
   E2E script with real ollama + `smollm2:135m` + `all-minilm:22m` + whisper `ggml-tiny.en-q5_1` (CPU, fits a 5 GB VM).
+  As built: `go test -tags integration ./internal/dashboard/integration/` (throwaway `postgres:17-alpine` via
+  `MODELBOX_TEST_DOCKER`, or `MODELBOX_TEST_DATABASE_URL`); `scripts/e2e.sh` runs the root all-in-one compose and checks
+  bootstrap/forced password change, auto-enrollment, deploy/plan, `/v1` (chat incl. SSE + usage chunk, completions,
+  embeddings, transcriptions), native API options/bounds/determinism, key scopes/revocation, roles, MCP and undeploy,
+  and measures gateway overhead and time-to-first-token against Ollama directly.

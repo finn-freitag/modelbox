@@ -1,19 +1,320 @@
 # modelbox
 
-Self-hosted local AI models for office tools and assistants: a dashboard
-(unified OpenAI-compatible API, native per-model API, MCP endpoint, web UI)
-manages nodes that run models through Ollama and whisper.cpp.
+**Self-hosted local AI models for office tools and AI assistants.** modelbox turns a few machines with
+CPUs or GPUs into one private model service: a **dashboard** with a web UI and a single API endpoint
+(OpenAI-compatible, a native per-model API and MCP) manages **nodes** that run models through
+[Ollama](https://ollama.com) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+Pick a model from the catalog, deploy it with one click, hand out an API key — your data never leaves
+your network.
 
-Status: under construction. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **One endpoint for every model**: `/v1` works with any OpenAI SDK (chat, completions, embeddings,
+  speech-to-text, streaming), `/api/v1/models/{slug}` exposes every driver option (`num_ctx`, `seed`,
+  `think`, whisper `beam_size`, …), `/mcp` plugs the models into Claude Code, Claude Desktop, Cursor and
+  other MCP clients as tools (chat, embed, similarity, OCR, transcribe).
+- **Curated catalog**: 33 verified templates — Gemma 4, Qwen 3, Llama 3.2, Mistral Small, Phi-4, Granite,
+  GLM-OCR / DeepSeek-OCR, BGE-M3 / Qwen3 / nomic embeddings, Whisper tiny → large-v3-turbo — with pinned
+  digests / SHA-256, licenses and resource requirements. Custom Ollama or Hugging Face models optional.
+- **Scheduler with resource limits**: nodes report their hardware; admins set RAM / VRAM / disk / CPU
+  budgets; deployments go to a node that fits (GPU preferred where it helps) or are rejected with a reason.
+- **Multi-user**: roles (user / installer / admin), per-user model grants, scoped API keys with expiry and
+  rate limits, usage statistics and an audit log.
+- **Secure by default**: mTLS between dashboard and nodes with a private CA and single-use enrollment
+  tokens, nodes dial out (work behind NAT), no Docker socket anywhere, driver containers on internal
+  networks only, hashed secrets, strict option validation, read-only containers.
+
+> Status: v1, under active development. Linux + Docker Compose; amd64 and arm64 images.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph clients[Clients]
+        sdk[Apps / OpenAI SDKs]
+        mcpc[Claude Code / MCP clients]
+        browser[Web UI]
+    end
+
+    subgraph dash[Dashboard host]
+        proxy[TLS reverse proxy<br/>Caddy, optional]
+        dashboard[modelbox-dashboard<br/>UI · /v1 · /api/v1 · /mcp<br/>scheduler · private CA]
+        pg[(PostgreSQL)]
+    end
+
+    subgraph node1[Node A - GPU]
+        agent1[modelbox-node<br/>agent + inference proxy]
+        ollama1[Ollama]
+        whisper1[whisper.cpp]
+    end
+
+    subgraph node2[Node B - CPU]
+        agent2[modelbox-node]
+        ollama2[Ollama]
+    end
+
+    sdk -- "HTTPS + API key" --> proxy
+    mcpc -- "HTTPS + API key" --> proxy
+    browser -- "HTTPS + session" --> proxy
+    proxy --> dashboard
+    dashboard --- pg
+    agent1 -- "gRPC control stream, mTLS :7443<br/>(node dials out)" --> dashboard
+    agent2 -- "gRPC :7443" --> dashboard
+    dashboard -- "inference HTTP/2, mTLS :7444" --> agent1
+    dashboard -- ":7444" --> agent2
+    agent1 --> ollama1
+    agent1 --> whisper1
+    agent2 --> ollama2
+```
+
+- **Control plane**: each node keeps one outbound gRPC stream to the dashboard (mTLS). The dashboard
+  pushes the desired deployments; the agent pulls / downloads and verifies models, reports progress,
+  hardware, loaded models and driver health.
+- **Data plane**: inference requests go from the dashboard straight to the node's proxy over HTTP/2 with
+  mutual TLS (only the dashboard's certificate is accepted). Tokens are streamed through without
+  buffering; closing the client connection cancels generation on the node.
+- **Drivers** (Ollama, whisper.cpp) never publish ports. Model management endpoints (pull, delete) are
+  reachable only by the agent; the proxy forwards an allowlist of inference paths.
+
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · API: [docs/API.md](docs/API.md),
+[docs/openapi.yaml](docs/openapi.yaml) · Security: [docs/SECURITY.md](docs/SECURITY.md)
+
+## Quickstart (all-in-one, single host)
+
+Dashboard, PostgreSQL and one local node (Ollama + whisper.cpp) on one machine. Needs Docker with the
+Compose plugin and ~4 GB of free RAM for the small models.
+
+```sh
+git clone https://github.com/finn-freitag/modelbox && cd modelbox
+cat > .env <<ENV
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+MODELBOX_BOOTSTRAP_ENROLL_TOKEN=$(head -c32 /dev/urandom | basenc --base64url | tr -d =)
+MODELBOX_PUBLIC_URL=http://localhost:8080
+MODELBOX_ADMIN_EMAIL=admin@example.com
+ENV
+chmod 600 .env
+docker compose up -d
+docker compose logs dashboard | grep -A3 "first admin"     # one-time admin password
+```
+
+Open <http://localhost:8080>, log in and set a new password. The local node enrolls itself
+automatically (single-use bootstrap token) and shows up under **Nodes**. Then:
+
+1. **Catalog** → *SmolLM2 135M* (or *Gemma 4 E4B* if you have the RAM) → **Deploy**.
+2. **API keys** → **Create key** (scope `inference`, all models) → copy the `mbx_…` secret.
+3. Call it:
+
+```sh
+curl http://localhost:8080/v1/chat/completions -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"smollm2-135m","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+Behind a domain, put a TLS reverse proxy in front (see [deploy/dashboard](deploy/dashboard), Caddy
+profile) and set `MODELBOX_PUBLIC_URL=https://…`. Without any TLS, keep port 8080 on localhost/LAN.
+
+## Production setup
+
+### 1. Set up the dashboard
+
+On a small always-on host (1 CPU, 1 GB RAM is plenty; it runs no models):
+
+```sh
+mkdir modelbox && cd modelbox
+curl -fsSLO https://raw.githubusercontent.com/finn-freitag/modelbox/main/deploy/dashboard/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/finn-freitag/modelbox/main/deploy/dashboard/Caddyfile
+curl -fsSL -o .env https://raw.githubusercontent.com/finn-freitag/modelbox/main/deploy/dashboard/.env.example
+$EDITOR .env          # POSTGRES_PASSWORD, MODELBOX_PUBLIC_URL, MODELBOX_DOMAIN, admin e-mail
+chmod 600 .env
+docker compose --profile caddy up -d   # automatic HTTPS via Caddy (ports 80/443 + 7443)
+```
+
+Port **7443** (gRPC, mTLS) must be reachable from the nodes; the web/API port only from clients.
+Back up the `dashboard-data` volume (private CA) and PostgreSQL.
+
+### 2. Set up nodes
+
+In the UI: **Nodes → Add node** creates a single-use enrollment token (24 h) and shows the exact
+commands. On each model machine:
+
+```sh
+mkdir ~/modelbox-node && cd ~/modelbox-node
+curl -fsSLO https://raw.githubusercontent.com/finn-freitag/modelbox/main/deploy/node/docker-compose.yml
+cat > .env <<'ENV'
+MODELBOX_NODE_DASHBOARD=modelbox.example.com:7443
+MODELBOX_NODE_ENROLL_TOKEN=mbx1....
+MODELBOX_NODE_ADVERTISE_URL=https://10.0.0.5:7444
+ENV
+chmod 600 .env
+docker compose up -d                                                    # CPU only
+# GPU overlays (fetch the matching file too):
+docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d  # NVIDIA (Container Toolkit)
+docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d     # AMD ROCm (/dev/kfd, /dev/dri)
+docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d   # Intel / Vulkan (/dev/dri)
+```
+
+The node dials the dashboard (works behind NAT); the dashboard must reach the node's port **7444**
+(only the dashboard's client certificate is accepted). See [deploy/node/README.md](deploy/node/README.md)
+for all options, hard resource ceilings and GPU group ids.
+
+### 3. Set resource limits
+
+**Nodes → (node) → Limits**: RAM, VRAM, disk, CPU threads, max loaded models and parallel requests.
+Effective limits can only be lower than the node's ceilings (detected hardware or `MODELBOX_NODE_LIMITS_*`).
+The scheduler reserves each deployment's requirements against these budgets, the agent refuses
+downloads over its disk budget, and request options are clamped (e.g. `num_thread`).
+
+### 4. Browse the catalog and deploy
+
+**Catalog** lists every template with capabilities, license and requirements. **Deploy** shows which
+nodes fit (and why others do not), lets you choose a slug, node, default options and bounds (e.g. cap
+`num_ctx` at 16384), and whether the model is available to all users or only to granted users.
+Progress (download, verification, warm-up) is live in **Deployments**.
+
+### 5. Create an API key and use the models
+
+**API keys → Create key**: scopes `inference` (`/v1`, native API), `mcp` (`/mcp`), `manage`
+(management API, installers/admins), all models or a selection, optional expiry and rate limit.
+The secret is shown once. Each model page has copy-paste snippets.
+
+**OpenAI SDK** (Python; any OpenAI-compatible client works the same way):
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="https://modelbox.example.com/v1", api_key="mbx_...")
+r = client.chat.completions.create(
+    model="gemma4-e4b",                                  # deployment slug
+    messages=[{"role": "user", "content": "Summarize this e-mail: ..."}],
+    extra_body={"options": {"num_ctx": 16384}},          # any driver option
+)
+print(r.choices[0].message.content)
+
+emb = client.embeddings.create(model="bge-m3", input=["first text", "second text"])
+text = client.audio.transcriptions.create(model="whisper-base", file=open("meeting.m4a", "rb"))
+```
+
+**Claude Code (MCP)**:
+
+```sh
+claude mcp add --transport http modelbox https://modelbox.example.com/mcp \
+  --header "Authorization: Bearer mbx_..."
+```
+
+`/mcp` exposes `list_models` plus `chat`, `complete`, `embed`, `similarity`, `ocr` and `transcribe`
+with a `model` argument; `/mcp/{slug}` exposes only one model's tools. For other clients
+(Claude Desktop, Cursor, …):
+
+```json
+{ "mcpServers": { "modelbox": { "type": "http", "url": "https://modelbox.example.com/mcp",
+  "headers": { "Authorization": "Bearer mbx_..." } } } }
+```
+
+**Native API** with every option, e.g. deterministic output:
+
+```sh
+curl https://modelbox.example.com/api/v1/models/qwen3-4b/chat -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Hi"}],"options":{"seed":42,"temperature":0.2,"think":false}}'
+```
+
+## Roles
+
+| | user | installer | admin |
+|---|:-:|:-:|:-:|
+| Use granted / "available to all" models (UI playground, API keys) | ✓ | ✓ | ✓ |
+| Own API keys, own usage | ✓ | ✓ | ✓ |
+| Browse catalog, deploy, edit / undeploy own deployments, grant own deployments | | ✓ | ✓ |
+| Custom models (if enabled), `manage` API keys | | ✓ | ✓ |
+| View nodes | | ✓ (read-only) | ✓ |
+| Enroll / revoke nodes, set limits | | | ✓ |
+| Users & roles, all deployments, all API keys, settings, audit log, all usage | | | ✓ |
+
+Effective API key access is *key scope ∩ what the owner may use right now*, re-evaluated on every
+request (a role change or revoked grant takes effect immediately).
+
+## Security model (summary)
+
+- **No unauthenticated inference**; API keys only in headers (`Authorization: Bearer` / `x-api-key`),
+  stored as SHA-256; sessions are HttpOnly cookies with CSRF header + Origin checks; passwords argon2id;
+  login rate limiting.
+- **Private CA** in the dashboard; nodes enroll with a single-use, expiring token that also pins the CA
+  fingerprint; node certificates (90 days) renew automatically; revocation is enforced on every
+  connection and every inference request.
+- **Isolation**: Ollama/whisper live on internal Docker networks; the node proxy forwards only allowlisted
+  inference paths after checking that the request targets the deployment's own model; no Docker socket;
+  read-only, capability-less, non-root containers.
+- **Supply chain**: catalog templates pin Ollama digests and whisper SHA-256; downloads only via https from
+  `registry.ollama.ai` / `huggingface.co`; no server-side URL fetching unless an admin enables it.
+
+Threat model and reporting: [docs/SECURITY.md](docs/SECURITY.md).
+
+## Drivers and models
+
+| Driver | Backend | Capabilities | Accelerators |
+|---|---|---|---|
+| `ollama` | Ollama (pinned image) | chat, completion, vision, tools, embeddings, OCR | CPU, NVIDIA (CUDA), AMD (ROCm), Intel/AMD (Vulkan) |
+| `whispercpp` | whisper.cpp `whisper-server` | speech-to-text (transcription, translation to English) | CPU, NVIDIA (CUDA), Vulkan |
+
+| Template | Model | Driver | Capabilities | RAM | License |
+|---|---|---|---|---|---|
+| `gemma4-e2b` / `e4b` / `12b` / `26b` / `31b` | Gemma 4 | ollama | chat, vision, tools | 6–24 G | Apache-2.0 |
+| `gemma3-270m` | Gemma 3 270M | ollama | chat | 1 G | Gemma |
+| `qwen3-0.6b` / `4b` / `8b` | Qwen3 | ollama | chat, tools | 1.5–7 G | Apache-2.0 |
+| `qwen3.5-0.8b` | Qwen3.5 0.8B | ollama | chat, vision, tools | 2.5 G | Apache-2.0 |
+| `qwen2.5-0.5b` | Qwen2.5 0.5B Instruct | ollama | chat, tools | 1 G | Apache-2.0 |
+| `llama3.2-3b` | Llama 3.2 3B Instruct | ollama | chat, tools | 4 G | Llama 3.2 Community |
+| `mistral-small3.2-24b` | Mistral Small 3.2 24B | ollama | chat, vision, tools | 19 G | Apache-2.0 |
+| `phi4-mini` | Phi-4-mini 3.8B | ollama | chat, tools | 4 G | MIT |
+| `granite3.3-2b` / `8b` | Granite 3.3 Instruct | ollama | chat, tools | 3–7 G | Apache-2.0 |
+| `smollm2-135m` / `360m` | SmolLM2 | ollama | chat (135m: + completion) | 0.5–1 G | Apache-2.0 |
+| `glm-ocr` | GLM-OCR | ollama | OCR, vision | 5 G | MIT |
+| `deepseek-ocr` | DeepSeek-OCR 3B | ollama | OCR, vision | 9 G | MIT |
+| `bge-m3` | BGE-M3 | ollama | embeddings | 2 G | MIT |
+| `qwen3-embedding-0.6b` | Qwen3 Embedding 0.6B | ollama | embeddings | 1.5 G | Apache-2.0 |
+| `nomic-embed-text` | nomic-embed-text v1.5 | ollama | embeddings | 1 G | Apache-2.0 |
+| `granite-embedding-30m` | Granite Embedding 30M | ollama | embeddings | 256 M | Apache-2.0 |
+| `all-minilm-22m` | all-MiniLM-L6-v2 | ollama | embeddings | 256 M | Apache-2.0 |
+| `whisper-tiny(-en)` / `base(-en)` / `small(-en)` / `medium` / `large-v3-turbo` | Whisper (GGML, quantized) | whispercpp | speech-to-text | 0.4–2 G | MIT |
+
+The catalog is generated from [templates/](templates) (`make catalog`); see
+[templates/README.md](templates/README.md) for adding models. Extra catalogs: `MODELBOX_CATALOG_URLS`.
+
+## Configuration
+
+- Dashboard: environment variables, documented in [docs/API.md → Configuration](docs/API.md#configuration)
+  and [deploy/dashboard/.env.example](deploy/dashboard/.env.example). Runtime settings (custom models,
+  URL fetching for MCP, binary input cap, default rate limit) are in the UI under **Settings**.
+- Node: environment variables or `node.yaml`, see [deploy/node/README.md](deploy/node/README.md),
+  [deploy/node/.env.example](deploy/node/.env.example) and
+  [deploy/node/node.yaml.example](deploy/node/node.yaml.example).
 
 ## Development
 
+Requirements: Go 1.27, Node.js ≥ 22.22, Docker (integration and E2E tests).
+
 ```sh
-make build          # go build ./...
-make test           # go test -race ./...
-make lint           # go vet, gofmt, catalog freshness
-make proto          # regenerate gRPC code (needs protoc + plugins)
-make catalog        # rebuild templates/catalog.json from templates/*.yaml
+make lint                 # go vet, gofmt, catalog freshness (catalog-gen -check)
+make test                 # go test -race ./...
+MODELBOX_TEST_DOCKER="docker" go test -tags integration ./internal/dashboard/integration/
+                          # real PostgreSQL in a throwaway container (or MODELBOX_TEST_DATABASE_URL)
+make catalog              # rebuild templates/catalog.json after editing templates/*.yaml
+make proto                # regenerate gRPC code (protoc + plugins)
+
+cd web && npm ci
+npm run dev:mock          # UI against an in-memory mock backend
+npm run dev               # UI against a dashboard on localhost:8080
+npm run lint && npm run typecheck && npm test && npm run build
+
+scripts/e2e.sh            # full stack with real CPU models (smollm2, all-minilm, whisper tiny.en):
+                          # builds images, deploys, exercises /v1, native API, MCP, roles, measures overhead
+KEEP=1 scripts/e2e.sh     # ... and leave it running
 ```
 
-License: MIT
+Layout: `cmd/` (binaries), `internal/dashboard/` (API, auth, gateway, MCP, scheduler, store),
+`internal/node/` (agent, reconciler, proxy), `internal/drivers/` (Ollama, whisper.cpp), `internal/pki/`,
+`internal/catalog/`, `web/` (React UI, embedded into the dashboard binary), `templates/`, `deploy/`.
+CI: [.github/workflows](.github/workflows) (tests, govulncheck, image builds; nightly E2E; multi-arch
+release images on `ghcr.io/finn-freitag/modelbox-dashboard` and `ghcr.io/finn-freitag/modelbox-node`).
+
+## License
+
+[MIT](LICENSE) © Finn Freitag. Models have their own licenses (shown in the catalog).

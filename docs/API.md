@@ -83,7 +83,8 @@ PDF input is not supported in v1 (render pages to PNG/JPEG first).
   `conflict` 409, `no_capacity` 409 (`details.reasons` per node), `payload_too_large` 413,
   `unsupported_media_type` 415, `rate_limited` 429 (+ `Retry-After`), `upstream_error` 502, `unavailable` 503
   (+ `Retry-After`; deployment not ready, node offline/revoked/unreachable), `upstream_timeout` 504, `internal` 500
-  (details only in the server log, correlate via `X-Request-Id`). Models the key cannot use are `404`.
+  (details only in the server log, correlate via `X-Request-Id`). Models the key cannot use are `404`; a valid key
+  without the surface's scope gets `403` (on `/mcp`: `403 insufficient_scope`).
 
 ## Streaming
 
