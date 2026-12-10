@@ -1,0 +1,118 @@
+# modelbox node: agent + Ollama + whisper.cpp
+#
+#   cp .env.example .env    # set MODELBOX_NODE_DASHBOARD, MODELBOX_NODE_ENROLL_TOKEN, MODELBOX_NODE_ADVERTISE_URL
+#   docker compose up -d
+#
+# GPU overlays: add -f docker-compose.nvidia.yml / .amd.yml / .intel.yml.
+#
+# Networks:
+#   drivers        internal (no internet): node <-> ollama / whisper. Drivers publish no ports.
+#   ollama-egress  Ollama only, for model pulls from registry.ollama.ai / hf.co. Trade-off: the
+#                  Ollama process can reach the internet; it is never reachable from outside and
+#                  only the agent can trigger pulls (management endpoints are not proxied).
+#   uplink         node only: dashboard control stream (:7443), whisper model downloads from
+#                  huggingface.co, and the published inference port 7444.
+# No Docker socket is mounted anywhere.
+
+name: modelbox-node
+
+services:
+  node:
+    image: ghcr.io/finn-freitag/modelbox-node:${MODELBOX_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      MODELBOX_NODE_DASHBOARD: ${MODELBOX_NODE_DASHBOARD:?set MODELBOX_NODE_DASHBOARD in .env}
+      MODELBOX_NODE_ENROLL_TOKEN: ${MODELBOX_NODE_ENROLL_TOKEN:-}
+      MODELBOX_NODE_ADVERTISE_URL: ${MODELBOX_NODE_ADVERTISE_URL:?set MODELBOX_NODE_ADVERTISE_URL in .env}
+      MODELBOX_NODE_DRIVERS: ollama,whispercpp
+      MODELBOX_NODE_OLLAMA_URL: http://ollama:11434
+      MODELBOX_NODE_WHISPERCPP_URL: http://whisper:8080
+      MODELBOX_NODE_WHISPERCPP_MODELS_DIR: /models/whisper
+      MODELBOX_NODE_DISK_PATH: /models/whisper
+      MODELBOX_NODE_LIMITS_RAM: ${MODELBOX_NODE_LIMITS_RAM:-0}
+      MODELBOX_NODE_LIMITS_VRAM: ${MODELBOX_NODE_LIMITS_VRAM:-0}
+      MODELBOX_NODE_LIMITS_DISK: ${MODELBOX_NODE_LIMITS_DISK:-0}
+      MODELBOX_NODE_LIMITS_CPU_THREADS: ${MODELBOX_NODE_LIMITS_CPU_THREADS:-0}
+      MODELBOX_NODE_LIMITS_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-2}
+      MODELBOX_NODE_LIMITS_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}
+      MODELBOX_NODE_LOG_FORMAT: ${MODELBOX_NODE_LOG_FORMAT:-text}
+      MODELBOX_NODE_LOG_LEVEL: ${MODELBOX_NODE_LOG_LEVEL:-info}
+    volumes:
+      - node-data:/data
+      - whisper-models:/models/whisper
+      # Optional node.yaml instead of / in addition to env (env wins):
+      # - ./node.yaml:/etc/modelbox/node.yaml:ro
+    ports:
+      - "${MODELBOX_NODE_PORT:-7444}:7444"
+    networks: [drivers, uplink]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${NODE_MEM_LIMIT:-256m}
+
+  ollama:
+    image: ollama/ollama:0.40.21
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-2}
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-4096}
+      OLLAMA_FLASH_ATTENTION: ${OLLAMA_FLASH_ATTENTION:-1}
+      OLLAMA_KV_CACHE_TYPE: ${OLLAMA_KV_CACHE_TYPE:-q8_0}
+      OLLAMA_MAX_QUEUE: ${OLLAMA_MAX_QUEUE:-512}
+    volumes:
+      - ollama-models:/root/.ollama
+    tmpfs: [/tmp]
+    networks: [drivers, ollama-egress]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${OLLAMA_MEM_LIMIT:-4g}
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main-96ec4d9823e9d0211944172da35f9f29134af990
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      WHISPER_THREADS: ${WHISPER_THREADS:-4}
+    # whisper-server cannot start without a model, and exits if /load gets a bad
+    # file. Wait for the first model the agent downloads, start with it, and let
+    # restart: unless-stopped recover. The agent loads the right model per request
+    # via POST /load. (The image entrypoint is `bash -c`.)
+    command:
+      - |
+        dir=/models/whisper
+        while :; do
+          m=$$(ls -1 "$$dir"/*.bin "$$dir"/*.gguf 2>/dev/null | head -n 1)
+          [ -n "$$m" ] && break
+          sleep 5
+        done
+        exec whisper-server -m "$$m" --host 0.0.0.0 --port 8080 --convert --tmp-dir /tmp -t "$$WHISPER_THREADS"
+    volumes:
+      - whisper-models:/models/whisper:ro
+    tmpfs: [/tmp]
+    networks: [drivers]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${WHISPER_MEM_LIMIT:-2g}
+
+networks:
+  drivers:
+    internal: true
+  ollama-egress: {}
+  uplink: {}
+
+volumes:
+  node-data: {}
+  ollama-models: {}
+  whisper-models: {}

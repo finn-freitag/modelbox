@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/finn-freitag/modelbox/internal/drivers"
+	"github.com/finn-freitag/modelbox/internal/drivers/ollama"
+	"github.com/finn-freitag/modelbox/internal/drivers/whispercpp"
 )
 
 const sampleConfig = `
@@ -153,5 +157,26 @@ func TestResolveAdvertiseURL(t *testing.T) {
 	u, err := c.ResolveAdvertiseURL()
 	if err == nil && (!strings.HasPrefix(u, "https://") || !strings.HasSuffix(u, ":7444")) {
 		t.Fatalf("detected %s", u)
+	}
+}
+
+func TestExampleConfigParses(t *testing.T) {
+	data, err := os.ReadFile("../../deploy/node/node.yaml.example")
+	if err != nil {
+		t.Skip(err)
+	}
+	c, err := ParseConfig(data)
+	if err != nil {
+		t.Fatalf("node.yaml.example: %v", err)
+	}
+	var oc ollama.Config
+	on := c.Drivers["ollama"]
+	if err := drivers.DecodeConfig(&on, &oc); err != nil {
+		t.Fatal(err)
+	}
+	var wc whispercpp.Config
+	wn := c.Drivers["whispercpp"]
+	if err := drivers.DecodeConfig(&wn, &wc); err != nil || wc.MaxDownloadSize.Bytes() != 4<<30 {
+		t.Fatalf("whispercpp section: %v %+v", err, wc)
 	}
 }

@@ -1,0 +1,27 @@
+# NVIDIA GPU overlay. Host needs the NVIDIA driver (>= 550) and the NVIDIA Container
+# Toolkit (`nvidia-ctk runtime configure --runtime=docker`).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
+#
+# Select GPUs with NVIDIA_GPU_COUNT (default all) or replace count with device_ids.
+services:
+  ollama:
+    # The standard Ollama image contains the CUDA runtime.
+    image: ollama/ollama:0.40.21
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: ${NVIDIA_GPU_COUNT:-all}
+              capabilities: [gpu]
+
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main-cuda-96ec4d9823e9d0211944172da35f9f29134af990
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: ${NVIDIA_GPU_COUNT:-all}
+              capabilities: [gpu]

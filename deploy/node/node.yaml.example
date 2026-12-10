@@ -1,0 +1,49 @@
+# modelbox node agent configuration (strict: unknown keys are errors).
+# Every value can be overridden by an environment variable MODELBOX_NODE_<KEY>
+# (e.g. MODELBOX_NODE_DASHBOARD, MODELBOX_NODE_LIMITS_RAM, MODELBOX_NODE_OLLAMA_URL).
+# With docker compose, the .env file is usually enough; mount this file at
+# /etc/modelbox/node.yaml only if you prefer a config file.
+
+# Dashboard control endpoint (gRPC, mTLS). Port defaults to 7443.
+dashboard: dashboard.example.com:7443
+
+# Enrollment token (first start only). Or MODELBOX_NODE_ENROLL_TOKEN / _ENROLL_TOKEN_FILE.
+enroll_token: ""
+
+# Credentials (pki/) and state.json.
+data_dir: /data
+
+# Inference endpoint (HTTPS, HTTP/2, client certificate of the dashboard required).
+listen: ":7444"
+# URL the dashboard dials. Default: first non-loopback IP + listen port, which
+# is the container IP inside Docker, so set it explicitly there.
+advertise_url: https://10.0.0.5:7444
+
+# Local health endpoint (plain HTTP, keep it on loopback).
+health_listen: 127.0.0.1:7445
+
+# Limits for proxied inference requests.
+max_body_size: 64M
+request_timeout: 30m
+
+# File system reported as model disk (free/total). Default: data_dir.
+# disk_path: /models/whisper
+
+# Hard ceilings (0 / omitted = no ceiling, detected hardware applies).
+limits:
+  ram: 16G
+  vram: 0
+  disk: 200G
+  cpu_threads: 0
+  max_loaded_models: 2   # keep equal to OLLAMA_MAX_LOADED_MODELS
+  num_parallel: 1        # keep equal to OLLAMA_NUM_PARALLEL
+
+drivers:
+  ollama:
+    url: http://ollama:11434
+    warm_up: false            # load models once after pulling
+  whispercpp:
+    url: http://whisper:8080
+    models_dir: /models/whisper        # where the agent stores model files
+    server_models_dir: /models/whisper # same directory as seen by whisper-server
+    max_download_size: 4G

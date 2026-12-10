@@ -261,6 +261,46 @@ OpenAPI 3.1 in `docs/openapi.yaml` — keep in sync (an integration test must at
   (`POST /load` with model path) — serialize model switches with a mutex; one whisper server per node in v1 (document).
 - State persisted atomically (`state.json`), graceful shutdown, structured slog logging, `/healthz` on a local-only port.
 
+As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispercpp}`):
+- **Inference call contract (dashboard → node)**: `POST https://<advertise_url host:port>/d/{driver}/{upstream path}` over
+  HTTP/2 with mTLS (`pki.NodeClientTLS(ca, dashboardClientCert, nodeID, revocationCheck)`, `ForceAttemptHTTP2`). Header
+  **`X-Modelbox-Deployment: <deployment id>`** is mandatory on every request (exactly one, `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`);
+  the node routes by it, requires the deployment to exist, belong to `{driver}` and be READY, and strips it (plus
+  `Authorization`, `Proxy-Authorization`, `Cookie`, `X-Api-Key`, every `X-Modelbox-*`) before forwarding. Only POST; the
+  upstream path must match the allowlist exactly; the query string is dropped. ollama: the JSON body (buffered up to the
+  body limit, `Content-Encoding` must be identity) must contain a lowercase `"model"` equal to the deployment's model after
+  normalization (`qwen3` == `qwen3:latest`; `registry.ollama.ai/` and `library/` prefixes ignored); case variants or
+  duplicates of `model`/`name` are rejected, `name` must match too if present. whispercpp: body streamed (multipart), the
+  node loads the deployment's model via `POST /load` before forwarding (switches serialized, concurrent requests for the
+  loaded model allowed, no starvation). Responses are streamed with a flush after every write; client disconnect cancels
+  the upstream request; per-request timeout `request_timeout` (default 30m).
+  Errors: JSON `{"error": "...", "code": "..."}` with 405 `method_not_allowed`, 404 `not_found`/`unknown_driver`/
+  `path_not_allowed`/`deployment_not_found`, 400 `deployment_header_missing`/`driver_mismatch`/`invalid_request`/
+  `upgrade_not_allowed`, 403 `model_not_allowed`, 413 `body_too_large`, 415 `unsupported_encoding`, 503
+  `deployment_not_ready`/`model_load_failed` (with `Retry-After: 5`), 502 `upstream_unavailable`, 504 `upstream_timeout`.
+- Control stream: the agent sends no gRPC keepalive pings (default server enforcement would GOAWAY); it relies on the
+  dashboard's 30 s Ping and drops the session after 90 s without any dashboard message. Statuses are coalesced per
+  deployment (latest wins; PULLING progress at most 1/s). After Welcome the agent sends updates; Hello carries the full
+  state; pending REMOVED replies survive reconnects. The first dashboard message must be Welcome.
+- Reconciler: one worker per deployment; transient errors retried with backoff 5 s → 5 min (±20 % jitter); permanent
+  driver errors (`Permanent() bool`: digest/sha256 mismatch, invalid ref, HTTP 404 from the registry, unknown driver,
+  same file name with different sha256 as another deployment) stay FAILED until a new spec revision; disk-budget
+  rejections (effective `max_disk_bytes`, else the node.yaml ceiling; reservations = `requirements.disk_bytes` per
+  distinct model) are re-evaluated on SetLimits. Models are reference-counted by driver + normalized name / file name;
+  Remove (and a model change in Apply) deletes a model only if no other deployment references it. READY deployments are
+  re-checked against the driver model list every 5 min (vanished models are pulled again).
+- Ollama digests are compared with what `/api/tags` reports after the pull (bare hex there; for manifest lists this is
+  the platform child digest, which templates store). Never pulled as `name@digest`.
+- whisper downloads: original URL checked with `catalog.ValidateDownloadURL`; redirects only https, max 5, only to
+  `huggingface.co`, `hf.co`, `*.hf.co`, `*.huggingface.co` (HF answers with 302 to `us.aws.cdn.hf.co`); `max_download_size`
+  (default 4G); stalled downloads (no data for 2 min) are aborted. whisper-server cannot start without a model and exits
+  if `/load` gets an invalid file, so the compose service waits for the first model file and uses `restart: unless-stopped`.
+- Files: `<data_dir>/pki/{node-key.pem,node.pem,ca.pem,enroll-token.sha256}` (0600), `<data_dir>/state.json` (0600, atomic).
+  A changed `enroll_token` (hash differs) re-enrolls with a new identity. Renewal: checked after Welcome and every 6 h.
+- Health: `GET http://127.0.0.1:7445/healthz` (JSON: enrolled, connected, node_id); `modelbox-node -healthcheck` for Docker.
+- Dashboard limits vs Ollama env: `OLLAMA_MAX_LOADED_MODELS`/`OLLAMA_NUM_PARALLEL` come from the node `.env` (container
+  restart needed); the compose file reports the same values as node ceilings so admins cannot set higher effective limits.
+
 ## 10. Deployment (docker compose)
 
 - `deploy/dashboard/docker-compose.yml`: `dashboard` (image `ghcr.io/finn-freitag/modelbox-dashboard`), `postgres:17-alpine`

@@ -1,0 +1,19 @@
+# Intel GPU overlay (Arc / Xe / iGPU) using Vulkan. The standard Ollama image ships
+# the Vulkan backend; whisper.cpp uses its Vulkan image.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d
+#
+# RENDER_GID: numeric id of the host's `render` group (`getent group render`).
+# Integrated GPUs additionally need OLLAMA_IGPU_ENABLE=1 in .env.
+services:
+  ollama:
+    image: ollama/ollama:0.40.21
+    devices: ["/dev/dri"]
+    group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-992}"]
+    environment:
+      OLLAMA_IGPU_ENABLE: ${OLLAMA_IGPU_ENABLE:-0}
+
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main-vulkan-96ec4d9823e9d0211944172da35f9f29134af990
+    devices: ["/dev/dri"]
+    group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-992}"]

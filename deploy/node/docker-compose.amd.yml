@@ -1,0 +1,20 @@
+# AMD GPU overlay. Ollama uses ROCm (host needs the amdgpu / ROCm v7 kernel driver);
+# whisper.cpp has no published ROCm image, so it uses Vulkan.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d
+#
+# VIDEO_GID / RENDER_GID: numeric group ids of the host's `video` and `render`
+# groups (`getent group video render`); they differ between distributions.
+# Unsupported gfx targets: set HSA_OVERRIDE_GFX_VERSION (e.g. 10.3.0) in .env.
+services:
+  ollama:
+    image: ollama/ollama:0.40.21-rocm
+    devices: ["/dev/kfd", "/dev/dri"]
+    group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-992}"]
+    environment:
+      HSA_OVERRIDE_GFX_VERSION: ${HSA_OVERRIDE_GFX_VERSION:-}
+
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main-vulkan-96ec4d9823e9d0211944172da35f9f29134af990
+    devices: ["/dev/dri"]
+    group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-992}"]

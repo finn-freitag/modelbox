@@ -1,0 +1,31 @@
+# modelbox node agent image.
+#
+#   docker build -f Dockerfile.node -t ghcr.io/finn-freitag/modelbox-node --build-arg VERSION=v1.0.0 .
+#
+# Multi-arch: docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile.node .
+# The binary is static (CGO disabled) and runs as uid/gid 10001 on distroless.
+
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+ARG TARGETOS=linux
+ARG TARGETARCH
+ARG VERSION=dev
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY internal/ internal/
+COPY cmd/modelbox-node/ cmd/modelbox-node/
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOFLAGS=-p=2 \
+    go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/modelbox-node ./cmd/modelbox-node
+# Directories that named volumes are initialised from (ownership carries over).
+RUN mkdir -p /out/data /out/models/whisper /out/etc/modelbox
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/modelbox-node /modelbox-node
+COPY --from=build --chown=10001:10001 /out/data /data
+COPY --from=build --chown=10001:10001 /out/models /models
+COPY --from=build /out/etc/modelbox /etc/modelbox
+USER 10001:10001
+ENV MODELBOX_NODE_DATA_DIR=/data
+EXPOSE 7444
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/modelbox-node", "-healthcheck"]
+ENTRYPOINT ["/modelbox-node"]
