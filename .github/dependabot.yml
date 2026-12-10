@@ -1,0 +1,33 @@
+version: 2
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      go-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule: { interval: weekly }
+    groups:
+      npm-minor:
+        update-types: [minor, patch]
+
+  # Dockerfile, Dockerfile.node (base images: node, golang, distroless)
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+
+  # Pinned service images (postgres, ollama, whisper.cpp) in the compose files
+  - package-ecosystem: docker-compose
+    directories: [/, /deploy/dashboard, /deploy/node]
+    schedule: { interval: weekly }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]
