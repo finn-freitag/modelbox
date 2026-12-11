@@ -6,7 +6,7 @@
 # Stage 1 builds the React UI (web/), stage 2 embeds it (internal/dashboard/ui/dist)
 # into a static Go binary, stage 3 is distroless and runs as uid/gid 10001.
 
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:25-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
