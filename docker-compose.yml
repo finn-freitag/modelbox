@@ -64,7 +64,7 @@ services:
     mem_limit: ${DASHBOARD_MEM_LIMIT:-512m}
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
     restart: unless-stopped
     environment:
       POSTGRES_USER: modelbox
@@ -114,7 +114,7 @@ services:
     mem_limit: ${NODE_MEM_LIMIT:-256m}
 
   ollama:
-    image: ollama/ollama:0.40.21
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
     restart: unless-stopped
     environment:
       OLLAMA_HOST: 0.0.0.0:11434
@@ -141,7 +141,7 @@ services:
       start_period: 20s
 
   whisper:
-    image: ghcr.io/ggml-org/whisper.cpp:main-96ec4d9823e9d0211944172da35f9f29134af990
+    image: ghcr.io/ggml-org/whisper.cpp:main-96ec4d9823e9d0211944172da35f9f29134af990@sha256:4dfb768b5c2bbdffb327ef4cd9cb49e7e93e15762309c0fdc57c8bf387401deb
     restart: unless-stopped
     user: "10001:10001"
     environment:

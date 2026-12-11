@@ -257,7 +257,7 @@ type Settings struct {
 // DefaultSettings are used until an admin saves settings (and for fields
 // missing from saved settings).
 func DefaultSettings() Settings {
-	return Settings{AllowCustomModels: true, AllowURLFetch: false, MaxBinaryInputBytes: 10 << 20,
+	return Settings{AllowCustomModels: false, AllowURLFetch: false, MaxBinaryInputBytes: 10 << 20,
 		DefaultRateLimitPerMinute: 120, DefaultConcurrencyPerKey: 4}
 }
 

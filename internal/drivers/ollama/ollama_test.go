@@ -247,7 +247,7 @@ func TestAllowedPathsExcludeManagement(t *testing.T) {
 			}
 		}
 	}
-	if len(d.AllowedPaths()) != 7 {
+	if len(d.AllowedPaths()) != 3 {
 		t.Fatalf("paths = %v", d.AllowedPaths())
 	}
 }

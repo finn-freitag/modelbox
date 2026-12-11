@@ -8,13 +8,13 @@
 # Unsupported gfx targets: set HSA_OVERRIDE_GFX_VERSION (e.g. 10.3.0) in .env.
 services:
   ollama:
-    image: ollama/ollama:0.40.21-rocm
+    image: ollama/ollama:0.40.21-rocm@sha256:5e20dfeafab8bb7ff7990bfaf9abbcb8def9126be4f276f4fcbc48d03eb6fd18
     devices: ["/dev/kfd", "/dev/dri"]
     group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-992}"]
     environment:
       HSA_OVERRIDE_GFX_VERSION: ${HSA_OVERRIDE_GFX_VERSION:-}
 
   whisper:
-    image: ghcr.io/ggml-org/whisper.cpp:main-vulkan-96ec4d9823e9d0211944172da35f9f29134af990
+    image: ghcr.io/ggml-org/whisper.cpp:main-vulkan-96ec4d9823e9d0211944172da35f9f29134af990@sha256:f87a7e61473b9a2e08fe9b0db176d88e00968a6eac6dd3a7ca643c9859e29194
     devices: ["/dev/dri"]
     group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-992}"]

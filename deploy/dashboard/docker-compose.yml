@@ -53,7 +53,7 @@ services:
     mem_limit: ${DASHBOARD_MEM_LIMIT:-512m}
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
     restart: unless-stopped
     environment:
       POSTGRES_USER: modelbox
@@ -71,7 +71,7 @@ services:
     mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
 
   caddy:
-    image: caddy:2.10-alpine
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     profiles: [caddy]
     restart: unless-stopped
     depends_on: [dashboard]

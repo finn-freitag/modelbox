@@ -115,11 +115,16 @@ func TestComposeSmoke(t *testing.T) {
 	if code != 200 || !strings.Contains(body, `"response"`) {
 		t.Fatal("generate failed")
 	}
-	code, body = post("/d/ollama/v1/chat/completions", "smoke-chat", "application/json",
-		[]byte(`{"model":"smollm2:135m","messages":[{"role":"user","content":"hi"}],"max_tokens":8,"stream":true}`))
-	t.Logf("openai stream: %d %.200s", code, body)
-	if code != 200 || !strings.Contains(body, "data: ") {
-		t.Fatal("openai streaming failed")
+	code, body = post("/d/ollama/api/chat", "smoke-chat", "application/json",
+		[]byte(`{"model":"smollm2:135m","messages":[{"role":"user","content":"hi"}],"options":{"num_predict":8},"stream":true}`))
+	t.Logf("chat stream: %d %.200s", code, body)
+	if code != 200 || !strings.Contains(body, `"message"`) {
+		t.Fatal("chat streaming failed")
+	}
+	// Ollama's OpenAI-compatible paths are not used by the dashboard and not
+	// reachable through the node proxy.
+	if code, _ = post("/d/ollama/v1/chat/completions", "smoke-chat", "application/json", []byte(`{"model":"smollm2:135m","messages":[]}`)); code != 404 {
+		t.Fatalf("/v1/chat/completions reachable: %d", code)
 	}
 	if code, body = post("/d/ollama/api/generate", "smoke-chat", "application/json", []byte(`{"model":"llama3.2:3b","prompt":"x"}`)); code != 403 {
 		t.Fatalf("other model: %d %s", code, body)

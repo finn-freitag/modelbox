@@ -337,3 +337,21 @@ func TestOCRPrompt(t *testing.T) {
 }
 
 func coreModel(d *store.Deployment) core.Model { return core.Model{D: d} }
+
+// Info: node-supplied transcription content types are allowlisted.
+func TestTranscriptContentType(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                            "application/json",
+		"application/json":            "application/json",
+		"text/plain; charset=utf-8":   "text/plain; charset=utf-8",
+		"text/vtt":                    "text/vtt; charset=utf-8",
+		"application/x-subrip":        "application/x-subrip; charset=utf-8",
+		"text/html":                   "text/plain; charset=utf-8",
+		"image/svg+xml":               "text/plain; charset=utf-8",
+		"text/html; charset=\"broken": "text/plain; charset=utf-8",
+	} {
+		if got := transcriptContentType(in); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}

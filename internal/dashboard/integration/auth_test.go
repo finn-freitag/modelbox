@@ -181,6 +181,14 @@ func TestHTTPAuthAndAuthz(t *testing.T) {
 	cm := &core.CustomModel{Driver: "whispercpp", Name: "dup", ModelRef: catalog.ModelRef{URL: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin", SHA256: strings.Repeat("a", 64), Filename: "ggml-tiny-q5_1.bin"},
 		Capabilities: []catalog.Capability{catalog.CapSTT}}
 	cm.Requirements.RAM, cm.Requirements.Disk = 1<<28, 1<<28
+	if _, err := e.core.CreateDeployment(ctx, me, core.DeploymentInput{Custom: cm, Slug: "dup"}); err == nil || !strings.Contains(err.Error(), "custom models are disabled") {
+		t.Fatalf("custom models must be off by default: %v", err)
+	}
+	set := e.core.Settings()
+	set.AllowCustomModels = true
+	if _, err := e.core.UpdateSettings(ctx, me, set); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.core.CreateDeployment(ctx, me, core.DeploymentInput{Custom: cm, Slug: "dup"}); err == nil || !strings.Contains(err.Error(), "different sha256") {
 		t.Fatalf("whisper file name conflict not rejected: %v", err)
 	}

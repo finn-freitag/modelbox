@@ -236,7 +236,11 @@ func (c *Core) Bootstrap(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		u := &store.User{ID: store.NewID(), Email: c.Cfg.AdminEmail, Name: "Administrator", Role: string(authz.RoleAdmin), PasswordHash: hash, MustChangePassword: generated}
+		// A password from the environment stays readable in the container
+		// config: it has to be replaced at first login too (unless disabled
+		// for automation via MODELBOX_ADMIN_PASSWORD_MUST_CHANGE=false).
+		mustChange := generated || c.Cfg.AdminPasswordMustChange
+		u := &store.User{ID: store.NewID(), Email: c.Cfg.AdminEmail, Name: "Administrator", Role: string(authz.RoleAdmin), PasswordHash: hash, MustChangePassword: mustChange}
 		if err := c.Store.Q().CreateUser(ctx, u); err != nil {
 			return fmt.Errorf("create first admin: %w", err)
 		}
@@ -244,7 +248,10 @@ func (c *Core) Bootstrap(ctx context.Context) error {
 			// Printed once, to stderr, never stored in clear text.
 			fmt.Fprintf(os.Stderr, "\n=== modelbox: first admin created ===\n  e-mail:   %s\n  password: %s\nChange it after the first login. This password is shown only once.\n\n", u.Email, pw)
 		}
-		c.Log.Info("first admin created", "email", u.Email, "generated_password", generated)
+		c.Log.Info("first admin created", "email", u.Email, "generated_password", generated, "must_change_password", mustChange)
+		if !generated {
+			c.Log.Warn("MODELBOX_ADMIN_PASSWORD is only needed for the first start: remove it from the environment (.env) now that the admin exists")
+		}
 		c.Audit(ctx, Actor{}, "user.bootstrap", "user", u.ID, map[string]any{"email": u.Email})
 	}
 	return c.bootstrapEnrollToken(ctx)

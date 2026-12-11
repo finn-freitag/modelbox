@@ -220,11 +220,25 @@ func (g *Gateway) Transcribe(ctx context.Context, m core.Model, filename string,
 	if err != nil {
 		return nil, "", apierr.New(apierr.UpstreamError, "reading transcription failed")
 	}
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" {
-		ct = "application/json"
+	return b, transcriptContentType(resp.Header.Get("Content-Type")), nil
+}
+
+// transcriptContentType passes on only the content types whisper.cpp
+// produces for its response formats; anything else a (malicious) node sends,
+// e.g. text/html, becomes text/plain.
+func transcriptContentType(ct string) string {
+	mt, _, err := mime.ParseMediaType(ct)
+	switch {
+	case ct == "":
+		return "application/json"
+	case err != nil:
+		return "text/plain; charset=utf-8"
+	case mt == "application/json":
+		return "application/json"
+	case mt == "text/plain", mt == "text/vtt", mt == "application/x-subrip", mt == "text/srt", mt == "application/srt":
+		return mt + "; charset=utf-8"
 	}
-	return b, ct, nil
+	return "text/plain; charset=utf-8"
 }
 
 func sanitizeFilename(s string) string {

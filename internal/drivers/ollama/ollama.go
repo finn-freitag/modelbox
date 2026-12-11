@@ -53,15 +53,12 @@ const apiTimeout = 30 * time.Second
 const maxAPIResponse = 16 << 20
 
 // allowedPaths are the inference endpoints reachable through the node proxy
-// (ARCHITECTURE.md section 1). Management endpoints are never listed.
+// (ARCHITECTURE.md section 1): exactly what the dashboard gateway calls
+// (least privilege). Management endpoints are never listed.
 var allowedPaths = []string{
 	"/api/chat",
 	"/api/generate",
 	"/api/embed",
-	"/api/show",
-	"/v1/chat/completions",
-	"/v1/completions",
-	"/v1/embeddings",
 }
 
 // Capabilities served by an Ollama backend.

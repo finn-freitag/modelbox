@@ -29,6 +29,11 @@ type Config struct {
 
 	AdminEmail    string
 	AdminPassword string
+	// AdminPasswordMustChange forces the bootstrap admin to change a password
+	// given in MODELBOX_ADMIN_PASSWORD at first login
+	// (MODELBOX_ADMIN_PASSWORD_MUST_CHANGE, default true). Generated
+	// passwords always must be changed.
+	AdminPasswordMustChange bool
 
 	CatalogURLs []string
 
@@ -108,6 +113,13 @@ func Load(getenv func(string) string) (*Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("MODELBOX_DATABASE_URL is required"))
+	}
+	switch v := strings.ToLower(env("ADMIN_PASSWORD_MUST_CHANGE", "true")); v {
+	case "true", "1", "yes":
+		c.AdminPasswordMustChange = true
+	case "false", "0", "no":
+	default:
+		errs = append(errs, fmt.Errorf("MODELBOX_ADMIN_PASSWORD_MUST_CHANGE: want true or false, got %q", v))
 	}
 	pu, err := url.Parse(env("PUBLIC_URL", "http://localhost:8080"))
 	if err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" || pu.User != nil {

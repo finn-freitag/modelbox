@@ -7,7 +7,7 @@
 services:
   ollama:
     # The standard Ollama image contains the CUDA runtime.
-    image: ollama/ollama:0.40.21
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
     deploy:
       resources:
         reservations:
@@ -17,7 +17,7 @@ services:
               capabilities: [gpu]
 
   whisper:
-    image: ghcr.io/ggml-org/whisper.cpp:main-cuda-96ec4d9823e9d0211944172da35f9f29134af990
+    image: ghcr.io/ggml-org/whisper.cpp:main-cuda-96ec4d9823e9d0211944172da35f9f29134af990@sha256:7968d26c7eda38160b9e526d3b270bb4b7fb41a5dc841796e83fa6087d9e4159
     deploy:
       resources:
         reservations:
