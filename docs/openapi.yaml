@@ -329,7 +329,8 @@ paths:
       summary: Create an API key for the current user. The secret is returned exactly once.
       description: |
         Scope `manage` requires role installer or admin. `deployment_ids` must reference deployments the user can
-        currently use. API keys cannot create API keys (session only).
+        currently use. API keys cannot create API keys (session only). Non-admins may set `rate_limit_per_minute`
+        at most to the `default_rate_limit_per_minute` setting and own at most `max_api_keys_per_user` keys (`409`).
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -697,7 +698,8 @@ paths:
     post:
       tags: [enroll-tokens]
       operationId: createEnrollToken
-      summary: Create a single-use enrollment token (admin). The token string is returned exactly once.
+      summary: Create a single-use enrollment token (admin, interactive session only). The token string is returned exactly once.
+      description: API keys (even admin `manage` keys) get `403` with `details.session_required`, also for re-enrollment tokens (`node_id`).
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -1584,7 +1586,7 @@ components:
               Deployment limits only, deployment-level options only (`num_ctx`, `num_batch`, `num_gpu`, `main_gpu`,
               `num_thread`, `use_mmap`, `keep_alive`): callers may change the option per request within `min`/`max`.
               Without it requests may only repeat the effective value. Requests can never send a negative
-              `keep_alive`; an adjustable `num_ctx` is also capped by a node-derived ceiling. Not allowed together
+              `keep_alive` (and without `max` at most 24 h); an adjustable `num_ctx` is also capped by a node-derived ceiling. Not allowed together
               with `fixed`, and rejected in catalog templates.
     OptionsSchema:
       type: object
@@ -2033,7 +2035,8 @@ components:
     # ---------------------------------------------------------------- settings / audit / usage
     Settings:
       type: object
-      required: [allow_custom_models, allow_url_fetch, max_binary_input_bytes, default_rate_limit_per_minute, default_concurrency_per_key]
+      required: [allow_custom_models, allow_url_fetch, max_binary_input_bytes, default_rate_limit_per_minute, default_concurrency_per_key,
+        max_concurrency_per_user, max_api_keys_per_user]
       description: Changing settings requires an interactive admin session (API keys get `403`).
       properties:
         allow_custom_models: { type: boolean, default: false, description: Installers may deploy custom (non-catalog) models. }
@@ -2054,6 +2057,18 @@ components:
           maximum: 1000
           default: 4
           description: Concurrent inference requests per API key (web sessions per user); 0 = unlimited. Excess requests get `429`.
+        max_concurrency_per_user:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          default: 8
+          description: Concurrent inference requests of one user across all keys and sessions; 0 = unlimited.
+        max_api_keys_per_user:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          default: 20
+          description: Maximum API keys a non-admin user may own; 0 = unlimited.
     AuditEntry:
       type: object
       required: [id, at, action]

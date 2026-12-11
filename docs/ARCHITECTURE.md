@@ -118,7 +118,8 @@ DashboardMessage oneof: `Welcome{revision, limits, deployments[]}`, `Apply{revis
 `Limits{max_ram_bytes, max_vram_bytes, max_disk_bytes, max_loaded_models, num_parallel, cpu_threads}`.
 
 Dashboard input bounds (as built): agent messages ≤ 1 MiB, ≤ 20 messages/s per stream (burst 200, then the stream is
-dropped), ≤ 16 GPUs and non-negative byte counts ≤ 1 PiB stored, strings truncated at UTF-8 boundaries.
+dropped), ≤ 16 GPUs and non-negative byte counts ≤ 1 PiB stored, strings truncated at UTF-8 boundaries. Control
+stream connects are limited per node id (60/min, burst 5) right after the certificate check, before any DB work.
 `Hello.last_revision` ahead of the stored revision is applied with one `UPDATE ... SET revision = GREATEST(revision, $2)+1`;
 values beyond `MaxInt64` or more than 1,000,000 ahead are ignored (the Welcome is authoritative for the agent).
 
@@ -196,7 +197,8 @@ As built (`internal/catalog`, `internal/catalog/options`):
   (node RAM+VRAM budget − model RAM requirement) / 128 KiB, min 2048), and `keep_alive` is never negative. Schemas:
   `options.JSONSchema` (deployment defaults; deployment-level options carry `x-modelbox-deployment-level`) and
   `options.RequestSchema` (per request: non-adjustable deployment-level options are `const`, adjustable ones carry
-  `x-modelbox-adjustable`), used by the model schema endpoint and MCP tools.
+  `x-modelbox-adjustable`), used by the model schema endpoint and MCP tools. An adjustable duration (`keep_alive`)
+  without explicit `max` is capped at 24 h per request.
 
 ## 6. Dashboard: users, roles, keys
 
@@ -291,7 +293,10 @@ As built (dashboard: `internal/dashboard/...`, `cmd/modelbox-dashboard`; details
   unlocked, then oldest; never a full reset); request body read deadlines (`httpx.BodyDeadline`: 30 s management/login,
   2 min JSON inference/MCP, 10 min multipart), lifted once the body is read; per-key (sessions: per-user) rate limit
   (setting `default_rate_limit_per_minute`, default 120) and concurrency limit (`default_concurrency_per_key`,
-  default 4) on inference and MCP tool calls. `last_used_at` is recorded for every authenticated key use (batched,
+  default 4) plus a per-user total (`max_concurrency_per_user`, default 8) on inference and MCP tool calls;
+  non-admins may set key rate limits only up to the default and own at most `max_api_keys_per_user` (20) keys.
+  A 30 s body read deadline is set for every request before routing (handlers extend it).
+- **Enrollment tokens** (incl. re-enrollment) need an interactive admin session. `last_used_at` is recorded for every authenticated key use (batched,
   at most one write per key and minute).
 - **Unsupported on `/v1`** (400 unless noted): `n` > 1, `logit_bias`, `tool_choice` objects / `"required"`, remote image
   URLs (send data URLs), token-array or array prompts (`/v1/completions` takes one string, `/v1/embeddings` strings only),

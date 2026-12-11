@@ -23,7 +23,8 @@ dashboard configuration.
   (or `Referer`) equal to `MODELBOX_PUBLIC_URL`'s origin, otherwise `403 csrf`. Logins are rate limited per client
   (10 failures / 15 min; IPv6 clients are grouped by /64) and per account (5 / 15 min); `X-Forwarded-For` is
   only honoured from `MODELBOX_TRUSTED_PROXIES`. Passwords: at least 12 characters, argon2id. Request bodies
-  must arrive within 30 s (management, login), 2 min (JSON inference, MCP) or 10 min (multipart uploads).
+  must arrive within 30 s (default for every request, also those rejected before routing), 2 min (JSON
+  inference, MCP) or 10 min (multipart uploads).
 - **Forced password change.** The bootstrap admin (generated password, or one from `MODELBOX_ADMIN_PASSWORD` unless
   `MODELBOX_ADMIN_PASSWORD_MUST_CHANGE=false`) and users whose password an admin reset have
   `must_change_password: true`; until they change it, sessions may only call `auth/me`, `auth/logout` and
@@ -39,9 +40,12 @@ dashboard configuration.
   Optional expiry and per-key rate limit (requests/minute; default from the `default_rate_limit_per_minute`
   setting, 120 for new installations, which also limits web sessions per user). At most
   `default_concurrency_per_key` (default 4) inference requests per key (web sessions: per user) run at the same
-  time; more get `429 rate_limited`.
+  time, and at most `max_concurrency_per_user` (default 8) across all keys and sessions of a user; more get
+  `429 rate_limited`. Non-admins can set a key's rate limit only up to the default and own at most
+  `max_api_keys_per_user` keys (default 20, `409` beyond).
 - **Interactive session required** for sensitive account administration: creating users, changing roles,
-  setting passwords, re-enabling users, changing settings, creating API keys and changing the own password are
+  setting passwords, re-enabling users, changing settings, creating API keys, creating enrollment tokens and
+  changing the own password are
   refused for API keys (`403`, `details.session_required: true`), even for admin keys with scope `manage`.
   A leaked manage key therefore cannot be turned into a persistent interactive account.
 
@@ -89,7 +93,7 @@ request by setting `"adjustable": true` in the deployment limits, e.g.
 `"limits": {"num_ctx": {"max": 16384, "adjustable": true}}` (deploy dialog: *Limits → Per request*). Adjustable
 values must stay within min/max; an adjustable `num_ctx` is additionally capped by a node-derived ceiling
 ((node memory budget − model RAM requirement) / 128 KiB per token, at least 2048), and `keep_alive` can never be
-negative ("forever") in a request. Catalog templates cannot mark options adjustable. On `/v1` the usual OpenAI fields map to these options (`max_tokens` →
+negative ("forever") in a request; without an explicit `max` an adjustable `keep_alive` is capped at 24 h. Catalog templates cannot mark options adjustable. On `/v1` the usual OpenAI fields map to these options (`max_tokens` →
 `num_predict`, `response_format` → `format`, `reasoning_effort` → `think`, ...), plus an `options` object.
 
 OCR: the template's fixed prompt (e.g. GLM-OCR `Text Recognition:`) is sent as the **user** message text with the
