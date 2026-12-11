@@ -449,6 +449,7 @@ func MergeRequest(driver string, templateDefaults, deploymentDefaults, request V
 				return nil, &Error{Layer: "request", Option: name, Reason: "negative (forever) is not allowed in requests"}
 			}
 			b = intersect(b, requestCeilings[name])
+			b = capRequestDuration(spec, b)
 		}
 		if err := spec.checkBound(rv, b); err != nil {
 			return nil, &Error{Layer: "request", Option: name, Reason: err.Error()}
@@ -456,6 +457,19 @@ func MergeRequest(driver string, templateDefaults, deploymentDefaults, request V
 		out[name] = rv
 	}
 	return out, nil
+}
+
+// DefaultMaxRequestKeepAlive caps an adjustable duration option (keep_alive)
+// in requests when the limits set no explicit max (M4): a request must not
+// pin a model for years.
+const DefaultMaxRequestKeepAlive = 24 * 60 * 60 // seconds
+
+func capRequestDuration(spec Spec, b Bound) Bound {
+	if spec.Type == TypeDuration && b.Max == nil {
+		mx := float64(DefaultMaxRequestKeepAlive)
+		b.Max = &mx
+	}
+	return b
 }
 
 // --- per-spec helpers -------------------------------------------------------

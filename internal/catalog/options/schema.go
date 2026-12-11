@@ -67,6 +67,7 @@ func buildSchema(driver string, defaults Values, limits, requestCeilings Limits,
 			case b.Adjustable && !b.Fixed:
 				desc += " Adjustable per request for this deployment."
 				b = intersect(b, requestCeilings[s.Name])
+				b = capRequestDuration(s, b)
 				if s.Type == TypeDuration && (b.Min == nil || *b.Min < 0) {
 					zero := 0.0
 					b.Min = &zero // no "forever" in requests

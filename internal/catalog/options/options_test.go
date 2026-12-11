@@ -296,6 +296,24 @@ func TestMergeOptions(t *testing.T) {
 			wantErr: "forever",
 		},
 		{
+			name:    "adjustable keep_alive without max capped at 24h",
+			limits:  Limits{"keep_alive": {Adjustable: true}},
+			request: Values{"keep_alive": "87600h"},
+			wantErr: "exceeds the maximum 86400",
+		},
+		{
+			name:    "adjustable keep_alive without max: 24h accepted",
+			limits:  Limits{"keep_alive": {Adjustable: true}},
+			request: Values{"keep_alive": 86400},
+			want:    Values{"num_ctx": int64(8192), "temperature": 0.7, "keep_alive": int64(86400)},
+		},
+		{
+			name:    "explicit keep_alive max overrides the 24h default",
+			limits:  Limits{"keep_alive": {Adjustable: true, Max: p(172800)}},
+			request: Values{"keep_alive": "48h"},
+			want:    Values{"num_ctx": int64(8192), "temperature": 0.7, "keep_alive": "48h"},
+		},
+		{
 			name:       "invalid deployment default reported with layer",
 			deployment: Values{"temperature": "warm"},
 			wantErr:    "deployment defaults:",
