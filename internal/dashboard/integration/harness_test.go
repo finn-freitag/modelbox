@@ -198,6 +198,7 @@ func newEnv(t *testing.T) *env {
 	gw.KeepAlive = time.Second
 	m := mcpsrv.New(c, gw, log, cfg.Origin(), 8<<20)
 	router := api.New(c, gw, m.Handler(), nil, cfg, log)
+	router.KeepAlive = 200 * time.Millisecond
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 

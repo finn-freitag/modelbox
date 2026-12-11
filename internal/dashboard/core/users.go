@@ -60,13 +60,52 @@ func (c *Core) Login(ctx context.Context, email, password, ip, ua string) (*stor
 	return u, token, nil
 }
 
-// Logout deletes the session.
+// Logout deletes the session and ends its event streams.
 func (c *Core) Logout(ctx context.Context, a Actor) error {
 	if a.P.SessionHash == "" {
 		return nil
 	}
 	c.Audit(ctx, a, "auth.logout", "user", a.P.UserID, nil)
-	return c.Store.Q().DeleteSession(ctx, a.P.SessionHash)
+	if err := c.Store.Q().DeleteSession(ctx, a.P.SessionHash); err != nil {
+		return err
+	}
+	c.closeStreams(func(p *authz.Principal) bool { return p.SessionHash == a.P.SessionHash })
+	return nil
+}
+
+// closeStreams ends the SSE event streams of matching principals.
+func (c *Core) closeStreams(match func(p *authz.Principal) bool) {
+	if c.Events != nil {
+		if n := c.Events.Close(match); n > 0 {
+			c.Log.Debug("closed event streams", "count", n)
+		}
+	}
+}
+
+// RevalidatePrincipal re-resolves the credential behind p (session hash or
+// API key id) without extending the session. Long-lived streams call it
+// periodically; it fails with apierr.ErrNotFound when the session ended, the
+// key was deleted or expired, or the user was disabled or deleted. The
+// returned principal carries the user's current role.
+func (c *Core) RevalidatePrincipal(ctx context.Context, p *authz.Principal) (*authz.Principal, error) {
+	switch {
+	case p.Key != nil:
+		k, u, err := c.Store.Q().APIKeyByID(ctx, p.Key.ID)
+		if err != nil {
+			return nil, err
+		}
+		return Principal(u, k, ""), nil
+	case p.SessionHash != "":
+		u, err := c.Store.Q().SessionUserPeek(ctx, p.SessionHash, c.Cfg.SessionIdle)
+		if err != nil {
+			return nil, err
+		}
+		if u.MustChangePassword {
+			return nil, apierr.ErrNotFound
+		}
+		return Principal(u, nil, p.SessionHash), nil
+	}
+	return nil, apierr.ErrNotFound
 }
 
 // SessionPrincipal resolves a session cookie value.
@@ -121,6 +160,9 @@ func (c *Core) ChangePassword(ctx context.Context, a Actor, current, next string
 		return err
 	}
 	_ = c.Store.Q().DeleteUserSessions(ctx, u.ID, a.P.SessionHash)
+	c.closeStreams(func(p *authz.Principal) bool {
+		return p.UserID == u.ID && p.Key == nil && p.SessionHash != a.P.SessionHash
+	})
 	c.Audit(ctx, a, "auth.change_password", "user", u.ID, nil)
 	return nil
 }
@@ -144,6 +186,11 @@ func validEmail(s string) bool {
 	return err == nil && a.Address == s && a.Name == ""
 }
 
+func sessionRequired(what string) error {
+	return apierr.New(apierr.Forbidden, "%s requires an interactive session; API keys cannot do it", what).
+		WithDetails(map[string]any{"session_required": true})
+}
+
 // ListUsers returns users (admins) or a reduced view for installers.
 func (c *Core) ListUsers(ctx context.Context, a Actor) ([]*store.User, error) {
 	if !a.P.Can(authz.PermUsersManage) && !a.P.Can(authz.PermDeploymentsCreate) {
@@ -164,6 +211,9 @@ func (c *Core) GetUser(ctx context.Context, a Actor, id string) (*store.User, er
 func (c *Core) CreateUser(ctx context.Context, a Actor, in UserInput) (*store.User, error) {
 	if !a.P.Can(authz.PermUsersManage) {
 		return nil, forbidden()
+	}
+	if a.P.ViaKey() {
+		return nil, sessionRequired("creating users")
 	}
 	u := &store.User{ID: store.NewID()}
 	if in.Email == nil || !validEmail(strings.TrimSpace(*in.Email)) {
@@ -206,8 +256,21 @@ func (c *Core) UpdateUser(ctx context.Context, a Actor, id string, in UserInput)
 	if !a.P.Can(authz.PermUsersManage) {
 		return nil, forbidden()
 	}
+	if a.P.ViaKey() {
+		// A leaked manage key must not be turned into a persistent
+		// interactive account (L4).
+		switch {
+		case in.Role != nil:
+			return nil, sessionRequired("changing roles")
+		case in.Password != nil:
+			return nil, sessionRequired("setting passwords")
+		case in.Disabled != nil && !*in.Disabled:
+			return nil, sessionRequired("enabling users")
+		}
+	}
 	var out *store.User
-	revokeSessions := false
+	revokeSessions, revokeKeys, closeAll := false, false, false
+	var revokedKeys []string
 	detail := map[string]any{}
 	err := c.Store.Tx(ctx, func(q *store.Q) error {
 		admins, err := q.LockAdmins(ctx)
@@ -228,6 +291,7 @@ func (c *Core) UpdateUser(ctx context.Context, a Actor, id string, in UserInput)
 			}
 			if u.Role != *in.Role {
 				detail["role"] = map[string]string{"old": u.Role, "new": *in.Role}
+				closeAll = true
 			}
 			u.Role = *in.Role
 		}
@@ -248,7 +312,11 @@ func (c *Core) UpdateUser(ctx context.Context, a Actor, id string, in UserInput)
 				return err
 			}
 			revokeSessions = true
-			u.MustChangePassword = id != a.P.UserID
+			self := id == a.P.UserID
+			u.MustChangePassword = !self
+			// An admin reset means the account may be compromised: revoke the
+			// user's API keys too (L9). Setting the own password keeps keys.
+			revokeKeys = !self
 			detail["password_reset"] = true
 		}
 		isAdmin := u.Role == string(authz.RoleAdmin) && !u.Disabled
@@ -259,15 +327,30 @@ func (c *Core) UpdateUser(ctx context.Context, a Actor, id string, in UserInput)
 			return err
 		}
 		if revokeSessions {
-			if err := q.DeleteUserSessions(ctx, u.ID, ""); err != nil {
+			keep := ""
+			if id == a.P.UserID {
+				keep = a.P.SessionHash
+			}
+			if err := q.DeleteUserSessions(ctx, u.ID, keep); err != nil {
 				return err
 			}
+		}
+		if revokeKeys {
+			if revokedKeys, err = q.DeleteUserAPIKeys(ctx, u.ID); err != nil {
+				return err
+			}
+			detail["api_keys_revoked"] = len(revokedKeys)
 		}
 		out = u
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if revokeSessions || revokeKeys || closeAll {
+		c.closeStreams(func(p *authz.Principal) bool {
+			return p.UserID == id && (p.SessionHash == "" || id != a.P.UserID || p.SessionHash != a.P.SessionHash)
+		})
 	}
 	action := "user.update"
 	if _, ok := detail["role"]; ok {
@@ -304,6 +387,7 @@ func (c *Core) DeleteUser(ctx context.Context, a Actor, id string) error {
 	if err != nil {
 		return err
 	}
+	c.Events.CloseUser(id)
 	c.Audit(ctx, a, "user.delete", "user", id, map[string]any{"email": email})
 	return nil
 }
@@ -411,6 +495,7 @@ func (c *Core) DeleteAPIKey(ctx context.Context, a Actor, id string) error {
 	if err := c.Store.Q().DeleteAPIKey(ctx, id); err != nil {
 		return err
 	}
+	c.closeStreams(func(p *authz.Principal) bool { return p.Key != nil && p.Key.ID == id })
 	c.Audit(ctx, a, "api_key.delete", "api_key", id, map[string]any{"name": k.Name, "owner": k.UserID})
 	return nil
 }

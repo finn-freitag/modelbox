@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/finn-freitag/modelbox/internal/catalog"
@@ -38,14 +39,14 @@ type DeploymentView struct {
 	Requirements   catalog.Requirements `json:"requirements"`
 	Template       catalog.Template     `json:"template"`
 	NodeID         string               `json:"node_id"`
-	NodeName       string               `json:"node_name"`
+	NodeName       string               `json:"node_name,omitempty"`
 	NodeOnline     bool                 `json:"node_online"`
 	Defaults       options.Values       `json:"defaults"`
 	Limits         options.Limits       `json:"limits"`
 	AvailableToAll bool                 `json:"available_to_all"`
 	Grants         []string             `json:"grants"`
 	CreatedBy      *string              `json:"created_by"`
-	CreatedByEmail string               `json:"created_by_email"`
+	CreatedByEmail string               `json:"created_by_email,omitempty"`
 	Revision       int64                `json:"revision"`
 	Status         DeploymentStatusView `json:"status"`
 	CanEdit        *bool                `json:"can_edit,omitempty"`
@@ -53,7 +54,9 @@ type DeploymentView struct {
 	UpdatedAt      time.Time            `json:"updated_at"`
 }
 
-// DeploymentView converts a deployment; p (optional) fills can_edit.
+// DeploymentView converts a deployment; p (optional) fills can_edit and,
+// for principals below installer, reduces the view to what a model user needs
+// (L3): no node id/name, no creator, and grants only listing the caller.
 func (c *Core) DeploymentView(d *store.Deployment, p *authz.Principal) DeploymentView {
 	t := d.Template
 	v := DeploymentView{ID: d.ID, Slug: d.Slug, Name: d.Name, Description: t.Description, TemplateID: d.TemplateID, Custom: d.TemplateID == nil,
@@ -75,6 +78,19 @@ func (c *Core) DeploymentView(d *store.Deployment, p *authz.Principal) Deploymen
 	if p != nil {
 		e := p.CanEditDeployment(DeploymentRef(d))
 		v.CanEdit = &e
+		if !p.Role.AtLeast(authz.RoleInstaller) {
+			v.NodeID, v.NodeName, v.CreatedByEmail = "", "", ""
+			v.Grants = []string{}
+			if slices.Contains(d.Grants, p.UserID) {
+				v.Grants = []string{p.UserID}
+			}
+			if v.CreatedBy != nil && *v.CreatedBy != p.UserID {
+				v.CreatedBy = nil
+			}
+		}
+	}
+	if v.Grants == nil {
+		v.Grants = []string{}
 	}
 	return v
 }

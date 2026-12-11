@@ -161,6 +161,9 @@ func (c *Core) UpdateSettings(ctx context.Context, a Actor, s store.Settings) (s
 	if !a.P.Can(authz.PermSettingsManage) {
 		return s, forbidden()
 	}
+	if a.P.ViaKey() {
+		return s, sessionRequired("changing settings")
+	}
 	if s.MaxBinaryInputBytes < 1024 || s.MaxBinaryInputBytes > 256<<20 {
 		return s, apierr.New(apierr.Validation, "max_binary_input_bytes must be between 1024 and 268435456")
 	}

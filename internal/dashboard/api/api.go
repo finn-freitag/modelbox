@@ -33,21 +33,23 @@ type Route struct{ Method, Path string }
 
 // API serves HTTP.
 type API struct {
-	Core    *core.Core
-	GW      *gateway.Gateway
-	MCP     http.Handler
-	UI      http.Handler
-	Cfg     *config.Config
-	Log     *slog.Logger
-	logins  *auth.LoginLimiter
-	mux     *http.ServeMux
-	routes  []Route
-	keepAlv time.Duration
+	Core   *core.Core
+	GW     *gateway.Gateway
+	MCP    http.Handler
+	UI     http.Handler
+	Cfg    *config.Config
+	Log    *slog.Logger
+	logins *auth.LoginLimiter
+	mux    *http.ServeMux
+	routes []Route
+	// KeepAlive is the SSE keep-alive and credential re-validation interval
+	// of GET /api/v1/events (default 15s).
+	KeepAlive time.Duration
 }
 
 // New builds the router.
 func New(c *core.Core, gw *gateway.Gateway, mcpHandler, ui http.Handler, cfg *config.Config, log *slog.Logger) *API {
-	a := &API{Core: c, GW: gw, MCP: mcpHandler, UI: ui, Cfg: cfg, Log: log, logins: auth.NewLoginLimiter(), mux: http.NewServeMux(), keepAlv: 15 * time.Second}
+	a := &API{Core: c, GW: gw, MCP: mcpHandler, UI: ui, Cfg: cfg, Log: log, logins: auth.NewLoginLimiter(), mux: http.NewServeMux(), KeepAlive: 15 * time.Second}
 	a.registerRoutes()
 	return a
 }

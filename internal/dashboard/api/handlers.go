@@ -802,7 +802,12 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request, ac core.Actor) error
 
 func (a *API) events(w http.ResponseWriter, r *http.Request, ac core.Actor) error {
 	rc := http.NewResponseController(w)
-	sub := a.Core.Events.Subscribe(ac.P)
+	sub, err := a.Core.Events.Subscribe(ac.P)
+	if err != nil {
+		e := apierr.New(apierr.RateLimited, "too many open event streams; close other tabs or try again later")
+		e.RetryAfter = 30
+		return e
+	}
 	defer a.Core.Events.Unsubscribe(sub)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
@@ -810,11 +815,13 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, ac core.Actor) erro
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	_ = rc.SetWriteDeadline(time.Time{})
+	_ = rc.SetReadDeadline(time.Time{})
 	write := func(event string, data any) error {
 		b, err := json.Marshal(data)
 		if err != nil {
 			return err
 		}
+		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
 		if _, err := w.Write([]byte("event: " + event + "\ndata: " + string(b) + "\n\n")); err != nil {
 			return err
 		}
@@ -823,13 +830,22 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, ac core.Actor) erro
 	if err := write("hello", map[string]any{}); err != nil {
 		return nil
 	}
-	t := time.NewTicker(a.keepAlv)
+	t := time.NewTicker(a.KeepAlive)
 	defer t.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return nil
 		case <-t.C:
+			// Re-validate the credential (M2): a logged-out, disabled,
+			// deleted or demoted user, or a deleted/expired key, loses the
+			// stream; visibility follows the current role.
+			p, err := a.Core.RevalidatePrincipal(r.Context(), a.Core.Events.Principal(sub))
+			if err != nil || !p.AllowSurface(authz.SurfaceManagement) {
+				return nil
+			}
+			a.Core.Events.SetPrincipal(sub, p)
+			_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
 			if _, err := w.Write([]byte(": ping\n\n")); err != nil {
 				return nil
 			}
@@ -840,11 +856,19 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, ac core.Actor) erro
 			if !ok {
 				return nil
 			}
-			if write(e.Type, e.Payload(ac.P)) != nil {
+			p := a.Core.Events.Principal(sub)
+			if e.Visible != nil && !e.Visible(p) {
+				continue // queued before the principal changed
+			}
+			if write(e.Type, e.Payload(p)) != nil {
 				return nil
 			}
 		}
 	}
 }
+
+// sseWriteTimeout bounds one write to an event stream (slow readers are
+// dropped).
+const sseWriteTimeout = 30 * time.Second
 
 var _ = catalog.ValidID

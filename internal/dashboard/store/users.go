@@ -112,6 +112,14 @@ func (q *Q) SessionUser(ctx context.Context, tokenHash string, idle time.Duratio
 	return u, err
 }
 
+// SessionUserPeek is SessionUser without extending the session (used to
+// re-validate long-lived event streams).
+func (q *Q) SessionUserPeek(ctx context.Context, tokenHash string, idle time.Duration) (*User, error) {
+	return scanUser(q.q.QueryRow(ctx, `SELECT `+prefixed("u.", userCols)+` FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $1 AND s.expires_at > now() AND s.last_seen_at > now() - make_interval(secs => $2) AND NOT u.disabled`,
+		tokenHash, idle.Seconds()))
+}
+
 // DeleteSession deletes one session.
 func (q *Q) DeleteSession(ctx context.Context, tokenHash string) error {
 	_, err := q.q.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, tokenHash)
@@ -172,6 +180,21 @@ func (q *Q) APIKeyByHash(ctx context.Context, hash string) (*APIKey, *User, erro
 	return &k, &u, nil
 }
 
+// APIKeyByID returns a non-expired key and its (enabled) owner by id.
+func (q *Q) APIKeyByID(ctx context.Context, id string) (*APIKey, *User, error) {
+	row := q.q.QueryRow(ctx, `SELECT `+keyCols+`, `+prefixed("u.", userCols)+`
+		FROM api_keys k JOIN users u ON u.id = k.user_id
+		WHERE k.id = $1 AND (k.expires_at IS NULL OR k.expires_at > now()) AND NOT u.disabled`, id)
+	var k APIKey
+	var u User
+	if err := row.Scan(&k.ID, &k.UserID, &k.UserEmail, &k.Name, &k.Prefix, &k.Hash, &k.Scopes, &k.AllModels,
+		&k.DeploymentIDs, &k.ExpiresAt, &k.RateLimitPerMinute, &k.LastUsedAt, &k.CreatedAt,
+		&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled, &u.MustChangePassword, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
+		return nil, nil, mapErr(err)
+	}
+	return &k, &u, nil
+}
+
 // ListAPIKeys returns keys of userID, or all keys when userID is empty.
 func (q *Q) ListAPIKeys(ctx context.Context, userID string) ([]*APIKey, error) {
 	sql := `SELECT ` + keyCols + ` FROM api_keys k JOIN users u ON u.id = k.user_id`
@@ -204,6 +227,24 @@ func (q *Q) GetAPIKey(ctx context.Context, id string) (*APIKey, error) {
 // DeleteAPIKey deletes a key.
 func (q *Q) DeleteAPIKey(ctx context.Context, id string) error {
 	return notFoundIfZero(q.q.Exec(ctx, `DELETE FROM api_keys WHERE id = $1`, id))
+}
+
+// DeleteUserAPIKeys deletes all keys of a user and returns their ids.
+func (q *Q) DeleteUserAPIKeys(ctx context.Context, userID string) ([]string, error) {
+	rows, err := q.q.Query(ctx, `DELETE FROM api_keys WHERE user_id = $1 RETURNING id::text`, userID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, mapErr(err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, mapErr(rows.Err())
 }
 
 // TouchAPIKeys sets last_used_at for the given keys.
