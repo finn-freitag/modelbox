@@ -14,7 +14,7 @@ COPY web/ ./
 COPY templates/ /src/templates/
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH
 ARG VERSION=dev
