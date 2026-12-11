@@ -176,7 +176,7 @@ func TestSignNodeCSR(t *testing.T) {
 	if err := CheckNodeCert(c, testNodeID); err != nil {
 		t.Error(err)
 	}
-	if d := c.NotAfter.Sub(time.Now()); d < NodeCertValidity-time.Minute || d > NodeCertValidity {
+	if d := time.Until(c.NotAfter); d < NodeCertValidity-time.Minute || d > NodeCertValidity {
 		t.Errorf("validity remaining %v", d)
 	}
 	if len(c.IPAddresses) != 1 || !c.IPAddresses[0].Equal(net.ParseIP("10.0.0.5")) {

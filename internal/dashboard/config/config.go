@@ -130,9 +130,7 @@ func Load(getenv func(string) string) (*Config, error) {
 	pu.RawQuery, pu.Fragment = "", ""
 	c.PublicURL = pu
 
-	for _, h := range splitList(env("PUBLIC_HOSTS", "")) {
-		c.PublicHosts = append(c.PublicHosts, h)
-	}
+	c.PublicHosts = append(c.PublicHosts, splitList(env("PUBLIC_HOSTS", ""))...)
 	if pu.Hostname() != "" {
 		c.PublicHosts = append(c.PublicHosts, pu.Hostname())
 	}
