@@ -210,6 +210,7 @@ func newEnv(t *testing.T) *env {
 	ns := nodesrv.New(c, log)
 	ns.PingInterval = 200 * time.Millisecond
 	ns.Timeout = 3 * time.Second
+	ns.ConnectBurst = 1000 // tests reconnect a lot; TestConnectRateLimit lowers it
 	gs := ns.GRPCServer(credentials.NewTLS(pki.DashboardGRPCServerTLS(ca.Cert, pki.NewCertStore(serverCert))))
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -235,3 +235,31 @@ func TestRenewOnlyWhenDue(t *testing.T) {
 		t.Fatal("renewed_at set")
 	}
 }
+
+// L6: reconnect loops of one node are rate limited before any DB work.
+func TestConnectRateLimit(t *testing.T) {
+	e := newEnv(t)
+	a := newAgent(t, e, e.enrollToken())
+	e.ns.ConnectPerMinute, e.ns.ConnectBurst = 6, 3
+	got := map[codes.Code]int{}
+	for i := 0; i < 6; i++ {
+		_, msgs, errc := rawStream(t, e, a, &modelboxv1.Hello{})
+		if m := waitMsgOrClose(msgs, 2*time.Second); m != nil && m.GetWelcome() != nil {
+			got[codes.OK]++
+			continue
+		}
+		got[status.Code(<-errc)]++
+	}
+	if got[codes.OK] != 3 || got[codes.ResourceExhausted] != 3 {
+		t.Fatalf("connect results %v, want 3 OK and 3 ResourceExhausted", got)
+	}
+}
+
+func waitMsgOrClose(msgs <-chan *modelboxv1.DashboardMessage, d time.Duration) *modelboxv1.DashboardMessage {
+	select {
+	case m := <-msgs:
+		return m
+	case <-time.After(d):
+		return nil
+	}
+}

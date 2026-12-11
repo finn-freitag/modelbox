@@ -52,9 +52,14 @@ type Server struct {
 	// messages per second); exceeding it closes the stream.
 	MsgRate  float64 // default 20
 	MsgBurst float64 // default 200
+	// ConnectPerMinute / ConnectBurst limit Control.Connect per node id
+	// (checked from the certificate before any database work).
+	ConnectPerMinute int // default 60
+	ConnectBurst     int // default 5
 
-	enrollLimit *auth.Limiter
-	nonce       atomic.Uint64
+	enrollLimit  *auth.Limiter
+	connectLimit *auth.Limiter
+	nonce        atomic.Uint64
 }
 
 // MaxRecvMsgSize caps one agent message (Hello with all deployment
@@ -64,7 +69,8 @@ const MaxRecvMsgSize = 1 << 20
 // New returns a server with default timings.
 func New(c *core.Core, log *slog.Logger) *Server {
 	return &Server{Core: c, Log: log, PingInterval: 30 * time.Second, Timeout: 60 * time.Second,
-		HelloTimeout: 30 * time.Second, QueueSize: 512, MsgRate: 20, MsgBurst: 200, enrollLimit: auth.NewLimiter()}
+		HelloTimeout: 30 * time.Second, QueueSize: 512, MsgRate: 20, MsgBurst: 200,
+		ConnectPerMinute: 60, ConnectBurst: 5, enrollLimit: auth.NewLimiter(), connectLimit: auth.NewLimiter()}
 }
 
 // GRPCServer builds a grpc.Server with TLS creds, size limits and keepalive
@@ -121,6 +127,11 @@ func (s *Server) identity(ctx context.Context) (pki.NodeIdentity, error) {
 			return id, status.Error(codes.Unauthenticated, "client certificate required")
 		}
 		return id, status.Error(codes.Unauthenticated, "invalid client certificate")
+	}
+	// Reconnect loops cost DB work and SSE fan-out: limit them per node
+	// before touching the database (L6).
+	if ok, wait := s.connectLimit.Allow("connect:"+id.NodeID, s.ConnectPerMinute, s.ConnectBurst); !ok {
+		return id, status.Errorf(codes.ResourceExhausted, "too many reconnects; retry in %s", wait.Round(time.Second)+time.Second)
 	}
 	if err := s.Core.AuthenticateNode(ctx, id); err != nil {
 		return id, err
