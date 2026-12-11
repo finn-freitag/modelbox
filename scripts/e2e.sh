@@ -52,7 +52,7 @@ log() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 ok() { PASS=$((PASS + 1)); printf '  \033[32mok\033[0m   %s\n' "$*"; }
 bad() { FAIL=$((FAIL + 1)); FAILED+=("$*"); printf '  \033[31mFAIL\033[0m %s\n' "$*"; }
 die() { printf '\033[31mfatal: %s\033[0m\n' "$*" >&2; exit 1; }
-docker() { "${DOCKER_CMD[@]}" "$@"; }
+docker() { command "${DOCKER_CMD[@]}" "$@"; }  # "command": never recurse into this function
 compose() { docker compose -p "$PROJECT" -f "$ROOT/docker-compose.yml" --env-file "$WORK/.env" "$@"; }
 
 # check NAME CONDITION...: run a test command, count the result.
