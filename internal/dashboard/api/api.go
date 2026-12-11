@@ -154,6 +154,9 @@ func (a *API) authenticate(r *http.Request, allowSession bool) (*authResult, err
 			}
 			return nil, err
 		}
+		if a.GW != nil && a.GW.Usage != nil {
+			a.GW.Usage.TouchKey(p) // last_used_at for every authenticated use
+		}
 		return &authResult{p: p, key: key}, nil
 	}
 	if allowSession {
@@ -217,6 +220,12 @@ func (a *API) native(h inferHandler) http.Handler {
 		if res.key != nil {
 			limit = res.key.RateLimitPerMinute
 		}
+		release, err := a.admit(r, res.p)
+		if err != nil {
+			httpx.WriteError(w, r, a.Log, err)
+			return
+		}
+		defer release()
 		inferenceBodyDeadline(w, r)
 		h(w, r, res.p, limit)
 	})
@@ -233,9 +242,24 @@ func (a *API) openai(h inferHandler) http.Handler {
 			httpx.WriteOpenAIError(w, r, a.Log, err)
 			return
 		}
+		release, err := a.admit(r, res.p)
+		if err != nil {
+			httpx.WriteOpenAIError(w, r, a.Log, err)
+			return
+		}
+		defer release()
 		inferenceBodyDeadline(w, r)
 		h(w, r, res.p, res.key.RateLimitPerMinute)
 	})
+}
+
+// admit takes a concurrency slot for inference calls (POST); model listings
+// are not limited.
+func (a *API) admit(r *http.Request, p *authz.Principal) (func(), error) {
+	if r.Method != http.MethodPost || a.GW == nil {
+		return func() {}, nil
+	}
+	return a.GW.Acquire(p)
 }
 
 // inferenceBodyDeadline bounds reading inference bodies (longer for

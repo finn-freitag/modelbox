@@ -149,6 +149,7 @@ type env struct {
 	usage    *gateway.Usage
 	ns       *nodesrv.Server
 	api      *api.API
+	gw       *gateway.Gateway
 }
 
 const adminEmail, adminPassword = "admin@example.com", "correct horse battery staple"
@@ -216,7 +217,7 @@ func newEnv(t *testing.T) *env {
 	}
 	go gs.Serve(lis)
 	t.Cleanup(gs.Stop)
-	return &env{t: t, cfg: cfg, store: st, core: c, ca: ca, http: srv, grpcAddr: lis.Addr().String(), usage: usage, ns: ns, api: router}
+	return &env{t: t, cfg: cfg, store: st, core: c, ca: ca, http: srv, grpcAddr: lis.Addr().String(), usage: usage, ns: ns, api: router, gw: gw}
 }
 
 // adminActor returns an actor for the bootstrap admin.

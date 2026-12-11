@@ -99,7 +99,7 @@ func Load(getenv func(string) string) (*Config, error) {
 		SessionIdle:              dur("SESSION_IDLE", 24*time.Hour),
 		SessionAbsolute:          dur("SESSION_MAX_AGE", 14*24*time.Hour),
 		MaxBodyBytes:             size("MAX_BODY_BYTES", 1<<20),
-		MaxInferenceBodyBytes:    size("MAX_INFERENCE_BODY_BYTES", 32<<20),
+		MaxInferenceBodyBytes:    size("MAX_INFERENCE_BODY_BYTES", 16<<20),
 		MaxUploadBytes:           size("MAX_UPLOAD_BYTES", 100<<20),
 		InferenceTimeout:         dur("INFERENCE_TIMEOUT", 10*time.Minute),
 		BootstrapEnrollToken:     strings.TrimSpace(getenv("MODELBOX_BOOTSTRAP_ENROLL_TOKEN")),

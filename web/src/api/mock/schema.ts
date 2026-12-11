@@ -21,7 +21,8 @@ type Spec = {
 
 const specs = specsJson as Record<string, Spec[]>
 
-export function optionSchema(driver: string, defaults: Record<string, unknown> = {}, limits: Limits = {}): JSONSchema {
+/** request=true: the per-request schema (deployment-level options const unless adjustable), like options.RequestSchema. */
+export function optionSchema(driver: string, defaults: Record<string, unknown> = {}, limits: Limits = {}, request = false): JSONSchema {
   const props: Record<string, JSONSchema> = {}
   for (const s of specs[driver] ?? []) {
     const lim = limits[s.name] ?? {}
@@ -36,6 +37,17 @@ export function optionSchema(driver: string, defaults: Record<string, unknown> =
     }
     let desc = s.description
     if (s.loadTime) desc += ' Changing it reloads the model.'
+    const deploymentLevel = !!s.loadTime || s.name === 'keep_alive'
+    const adjustable = deploymentLevel && !!lim.adjustable && !lim.fixed
+    let fixed = !!lim.fixed
+    if (deploymentLevel) {
+      if (!request) desc += ' Deployment-level: callers cannot change it per request unless the deployment marks it adjustable.'
+      else if (adjustable) desc += ' Adjustable per request for this deployment.'
+      else {
+        desc += ' Set by the deployment.'
+        fixed = true
+      }
+    }
     const p: JSONSchema = {}
     switch (s.type) {
       case 'integer':
@@ -75,12 +87,15 @@ export function optionSchema(driver: string, defaults: Record<string, unknown> =
         break
     }
     p.description = desc
-    if (lim.fixed) {
+    if (fixed) {
       if (def === undefined) continue
-      props[s.name] = { description: desc + ' Fixed by the deployment.', const: def }
+      props[s.name] = { description: desc + (lim.fixed ? ' Fixed by the deployment.' : ''), const: def }
+      if (deploymentLevel) props[s.name]['x-modelbox-deployment-level'] = true
       continue
     }
     if (def !== undefined) p.default = def
+    if (deploymentLevel) p['x-modelbox-deployment-level'] = true
+    if (adjustable) p['x-modelbox-adjustable'] = true
     props[s.name] = p
   }
   return {

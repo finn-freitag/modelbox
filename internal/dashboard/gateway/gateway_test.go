@@ -54,7 +54,8 @@ func TestMergeOptions(t *testing.T) {
 		req    options.Values
 		option string
 	}{
-		{"above deployment limit", options.ApplyChat, options.Values{"num_ctx": 20000}, "num_ctx"},
+		{"deployment-level option", options.ApplyChat, options.Values{"num_ctx": 4096}, "num_ctx"},
+		{"above schema bound", options.ApplyChat, options.Values{"temperature": 9, "num_ctx": 8192}, "temperature"},
 		{"above node ceiling", options.ApplyChat, options.Values{"num_thread": 8}, "num_thread"},
 		{"fixed option", options.ApplyChat, options.Values{"seed": 3}, "seed"},
 		{"unknown option", options.ApplyChat, options.Values{"bogus": 1}, "bogus"},
@@ -72,6 +73,32 @@ func TestMergeOptions(t *testing.T) {
 			t.Errorf("%s: option detail %v, want %s", c.name, e.Details["option"], c.option)
 		}
 	}
+	// M4: deployment-level options per request only where adjustable, and
+	// then within the node-derived num_ctx ceiling.
+	if _, err := mergeFor(d, node, options.ApplyChat, options.Values{"num_ctx": 4096}); err == nil {
+		t.Error("num_ctx accepted per request without adjustable")
+	}
+	if _, err := mergeFor(d, node, options.ApplyChat, options.Values{"keep_alive": -1}); err == nil {
+		t.Error("keep_alive -1 accepted per request")
+	}
+	adj := testDeployment()
+	adj.Limits = options.Limits{"num_ctx": {Max: f(32768), Adjustable: true}, "keep_alive": {Adjustable: true}}
+	adj.Template.Requirements.RAM = 1 << 30
+	small := &store.Node{Hardware: store.Hardware{RAMBytes: 4 << 30}}
+	ceiling := (3 << 30) / core.BytesPerContextToken // 24576
+	if _, err := mergeFor(adj, small, options.ApplyChat, options.Values{"num_ctx": ceiling}); err != nil {
+		t.Errorf("num_ctx at the node ceiling: %v", err)
+	}
+	if _, err := mergeFor(adj, small, options.ApplyChat, options.Values{"num_ctx": ceiling + 1}); err == nil {
+		t.Error("num_ctx above the node-derived ceiling accepted")
+	}
+	if _, err := mergeFor(adj, small, options.ApplyChat, options.Values{"keep_alive": "-1s"}); err == nil {
+		t.Error("negative keep_alive accepted on an adjustable deployment")
+	}
+	if p, err := mergeFor(adj, small, options.ApplyChat, options.Values{"keep_alive": "1m"}); err != nil || p[options.PlacementRequest]["keep_alive"] != "1m" {
+		t.Errorf("adjustable keep_alive: %v %v", p, err)
+	}
+
 	// Unknown option lists allowed ones.
 	_, err = mergeFor(d, node, options.ApplyChat, options.Values{"bogus": 1})
 	var e *apierr.Error

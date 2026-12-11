@@ -23,9 +23,11 @@ function SettingsForm({ initial }: { initial: Settings }) {
   const [v, setV] = useState(initial)
   const [maxIn, setMaxIn] = useState(formatBytes(initial.max_binary_input_bytes).replace(' ', '').replace('iB', ''))
   const [rate, setRate] = useState(String(initial.default_rate_limit_per_minute))
+  const [conc, setConc] = useState(String(initial.default_concurrency_per_key ?? 0))
   const maxBytes = parseBytes(maxIn)
   const maxErr = maxBytes === null || maxBytes < 1024 || maxBytes > 268435456 ? 'Between 1K and 256M' : undefined
   const rateErr = !/^\d+$/.test(rate) ? 'Whole number, 0 = unlimited' : undefined
+  const concErr = !/^\d+$/.test(conc) || Number(conc) > 1000 ? '0–1000, 0 = unlimited' : undefined
   const save = useAction((s: Settings) => api.updateSettings(s), {
     invalidate: [qk.settings, qk.me],
     success: 'Settings saved',
@@ -35,14 +37,16 @@ function SettingsForm({ initial }: { initial: Settings }) {
     v.allow_custom_models !== initial.allow_custom_models ||
     v.allow_url_fetch !== initial.allow_url_fetch ||
     maxBytes !== initial.max_binary_input_bytes ||
-    Number(rate) !== initial.default_rate_limit_per_minute
+    Number(rate) !== initial.default_rate_limit_per_minute ||
+    Number(conc) !== initial.default_concurrency_per_key
   return (
     <form
       className="stack"
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
-        if (!maxErr && !rateErr) save.mutate({ ...v, max_binary_input_bytes: maxBytes!, default_rate_limit_per_minute: Number(rate) })
+        if (!maxErr && !rateErr && !concErr)
+          save.mutate({ ...v, max_binary_input_bytes: maxBytes!, default_rate_limit_per_minute: Number(rate), default_concurrency_per_key: Number(conc) })
       }}
     >
       <Card title="Models">
@@ -69,13 +73,16 @@ function SettingsForm({ initial }: { initial: Settings }) {
           <Field label="Max. binary input size" hint={maxErr ? undefined : `Base64 images/audio in MCP and JSON requests (${formatBytes(maxBytes)}).`} error={maxErr}>
             <input value={maxIn} onChange={(e) => setMaxIn(e.target.value)} />
           </Field>
-          <Field label="Default rate limit per key (req/min)" hint="Applies to keys without their own limit. 0 = unlimited." error={rateErr}>
+          <Field label="Default rate limit per key (req/min)" hint="Applies to keys without their own limit and to web sessions (per user). 0 = unlimited." error={rateErr}>
             <input value={rate} inputMode="numeric" onChange={(e) => setRate(e.target.value)} />
+          </Field>
+          <Field label="Concurrent requests per key" hint="Parallel inference requests per API key (web sessions: per user). 0 = unlimited." error={concErr}>
+            <input value={conc} inputMode="numeric" onChange={(e) => setConc(e.target.value)} />
           </Field>
         </div>
       </Card>
       <div>
-        <button className="btn btn-primary" disabled={!dirty || !!maxErr || !!rateErr || save.isPending}>
+        <button className="btn btn-primary" disabled={!dirty || !!maxErr || !!rateErr || !!concErr || save.isPending}>
           Save settings
         </button>
       </div>

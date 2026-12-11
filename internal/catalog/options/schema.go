@@ -10,16 +10,32 @@ import (
 const JSONSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
 
 // JSONSchema returns a JSON Schema (draft 2020-12) object describing the
-// options a caller may send for a deployment of driver: every option with
-// type, description, default (from defaults, else the backend default) and
-// the effective bounds (schema ∩ limits). Fixed options are emitted as
-// "const". additionalProperties is false, matching MergeOptions' rejection
-// of unknown options. The result is a fresh map, safe to embed (e.g. as the
-// "options" property of an MCP tool input schema) and to json.Marshal.
+// options of a deployment of driver – the schema installers use for
+// deployment defaults: every option with type, description, default (from
+// defaults, else the backend default) and the effective bounds (schema ∩
+// limits). Fixed options are emitted as "const". Deployment-level options
+// carry "x-modelbox-deployment-level": true (and "x-modelbox-adjustable"
+// when the limits mark them adjustable). additionalProperties is false,
+// matching MergeOptions' rejection of unknown options. The result is a fresh
+// map, safe to embed and to json.Marshal.
 //
 // defaults should be the merged template+deployment defaults and limits the
 // effective limits (optionally including node ceilings).
 func JSONSchema(driver string, defaults Values, limits Limits) (map[string]any, error) {
+	return buildSchema(driver, defaults, limits, nil, false)
+}
+
+// RequestSchema is the schema of the options a caller may send per request:
+// like JSONSchema, but deployment-level options that are not adjustable are
+// emitted as "const" (their effective value, the only accepted one) or
+// omitted, adjustable ones are additionally bounded by requestCeilings, and
+// keep_alive may not be negative. Used by the native schema endpoint, the
+// UI playground and MCP tool schemas.
+func RequestSchema(driver string, defaults Values, limits, requestCeilings Limits) (map[string]any, error) {
+	return buildSchema(driver, defaults, limits, requestCeilings, true)
+}
+
+func buildSchema(driver string, defaults Values, limits, requestCeilings Limits, request bool) (map[string]any, error) {
 	if !KnownDriver(driver) {
 		return nil, fmt.Errorf("options: unknown driver %q", driver)
 	}
@@ -39,22 +55,49 @@ func JSONSchema(driver string, defaults Values, limits Limits) (map[string]any, 
 		} else if s.Default != nil {
 			def, hasDef = s.clamp(s.Default, b), true
 		}
-		p := s.typeSchema(b)
+		fixed := b.Fixed
 		desc := s.Description
 		if s.LoadTime {
 			desc += " Changing it reloads the model."
 		}
+		if s.DeploymentLevel {
+			switch {
+			case !request:
+				desc += " Deployment-level: callers cannot change it per request unless the deployment marks it adjustable."
+			case b.Adjustable && !b.Fixed:
+				desc += " Adjustable per request for this deployment."
+				b = intersect(b, requestCeilings[s.Name])
+				if s.Type == TypeDuration && (b.Min == nil || *b.Min < 0) {
+					zero := 0.0
+					b.Min = &zero // no "forever" in requests
+				}
+			default:
+				desc += " Set by the deployment."
+				fixed = true
+			}
+		}
+		p := s.typeSchema(b)
 		if s.Type == TypeDuration && (b.Min != nil || b.Max != nil) {
 			desc += " " + durationBoundText(b)
 		}
 		p["description"] = desc
-		if b.Fixed {
+		if fixed {
 			if !hasDef {
 				continue // fixed to the backend default: not settable at all
 			}
-			p = map[string]any{"description": desc + " Fixed by the deployment.", "const": def}
+			suffix := " Fixed by the deployment."
+			if !b.Fixed {
+				suffix = ""
+			}
+			p = map[string]any{"description": desc + suffix, "const": def}
 		} else if hasDef {
 			p["default"] = def
+		}
+		if s.DeploymentLevel {
+			p["x-modelbox-deployment-level"] = true
+			if b.Adjustable && !b.Fixed {
+				p["x-modelbox-adjustable"] = true
+			}
 		}
 		props[s.Name] = p
 	}

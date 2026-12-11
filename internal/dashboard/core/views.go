@@ -186,9 +186,10 @@ func (c *Core) ModelInfo(m Model) ModelInfo {
 	return mi
 }
 
-// OptionsSchema returns the JSON Schema of a model's options.
+// OptionsSchema returns the JSON Schema of the options a caller may send
+// for a model (deployment-level options only where adjustable).
 func (c *Core) OptionsSchema(m Model) map[string]any {
-	s, err := options.JSONSchema(m.D.Driver, c.EffectiveDefaults(m), c.EffectiveLimits(m))
+	s, err := options.RequestSchema(m.D.Driver, c.EffectiveDefaults(m), c.EffectiveLimits(m), RequestCeilings(m.D, m.N))
 	if err != nil {
 		return map[string]any{"type": "object"}
 	}

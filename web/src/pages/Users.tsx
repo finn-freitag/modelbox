@@ -187,7 +187,7 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
         </fieldset>
         <Field
           label={user ? 'Reset password (optional)' : 'Initial password'}
-          hint={user ? 'Setting a password signs the user out everywhere.' : 'At least 12 characters. Share it securely; the user can change it under Account.'}
+          hint={user ? 'Setting a password signs the user out everywhere, revokes all of their API keys and makes them choose a new password at the next login.' : 'At least 12 characters. Share it securely; the user can change it under Account.'}
           error={pwErr}
         >
           <input type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.target.value)} />

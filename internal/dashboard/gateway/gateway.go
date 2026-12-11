@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/finn-freitag/modelbox/internal/catalog"
@@ -53,29 +54,67 @@ type Gateway struct {
 	Usage     *Usage
 	limiter   *auth.Limiter
 	KeepAlive time.Duration // SSE keep-alive interval (default 15s)
+
+	inflightMu sync.Mutex
+	inflight   map[string]int
 }
 
 // New returns a gateway.
 func New(c *core.Core, nodes Doer, cfg *config.Config, log *slog.Logger, usage *Usage) *Gateway {
-	return &Gateway{Core: c, Nodes: nodes, Cfg: cfg, Log: log, Usage: usage, limiter: auth.NewLimiter(), KeepAlive: 15 * time.Second}
+	return &Gateway{Core: c, Nodes: nodes, Cfg: cfg, Log: log, Usage: usage, limiter: auth.NewLimiter(), KeepAlive: 15 * time.Second, inflight: map[string]int{}}
 }
 
-// RateLimit enforces the per-key request rate (key limit, else the default
-// from settings). Session principals are not limited here.
-func (g *Gateway) RateLimit(p *authz.Principal, keyLimit *int) error {
-	if p.Key == nil {
-		return nil
+// limitKey is the rate/concurrency limiting key of a principal: the API
+// key, or the user for web sessions.
+func limitKey(p *authz.Principal) string {
+	if p.Key != nil {
+		return "key:" + p.Key.ID
 	}
+	return "user:" + p.UserID
+}
+
+// RateLimit enforces the request rate: the key's own limit, else the
+// default from settings (which also applies to web sessions, per user).
+func (g *Gateway) RateLimit(p *authz.Principal, keyLimit *int) error {
 	limit := g.Core.Settings().DefaultRateLimitPerMinute
-	if keyLimit != nil {
+	if keyLimit != nil && p.Key != nil {
 		limit = *keyLimit
 	}
-	if ok, wait := g.limiter.Allow("key:"+p.Key.ID, limit, limit); !ok {
+	if ok, wait := g.limiter.Allow(limitKey(p), limit, limit); !ok {
 		e := apierr.New(apierr.RateLimited, "rate limit of %d requests per minute exceeded", limit)
 		e.RetryAfter = int(wait/time.Second) + 1
 		return e
 	}
 	return nil
+}
+
+// Acquire takes one of the principal's concurrent inference slots
+// (setting default_concurrency_per_key; web sessions per user). The returned
+// release must be called when the request ends.
+func (g *Gateway) Acquire(p *authz.Principal) (release func(), err error) {
+	limit := g.Core.Settings().DefaultConcurrencyPerKey
+	if limit <= 0 {
+		return func() {}, nil
+	}
+	k := limitKey(p)
+	g.inflightMu.Lock()
+	defer g.inflightMu.Unlock()
+	if g.inflight[k] >= limit {
+		e := apierr.New(apierr.RateLimited, "too many concurrent requests (limit %d per key)", limit)
+		e.RetryAfter = 1
+		return nil, e
+	}
+	g.inflight[k]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.inflightMu.Lock()
+			if g.inflight[k]--; g.inflight[k] <= 0 {
+				delete(g.inflight, k)
+			}
+			g.inflightMu.Unlock()
+		})
+	}, nil
 }
 
 // ---------------------------------------------------------------- model checks
@@ -128,8 +167,8 @@ func mergeFor(d *store.Deployment, n *store.Node, kind string, req options.Value
 				WithDetails(map[string]any{"option": name})
 		}
 	}
-	merged, err := options.MergeOptions(d.Driver, d.Template.Defaults, d.Defaults, req,
-		options.IntersectLimits(d.Template.Limits, d.Limits), core.NodeCeilings(n))
+	merged, err := options.MergeRequest(d.Driver, d.Template.Defaults, d.Defaults, req,
+		options.IntersectLimits(d.Template.Limits, d.Limits), core.NodeCeilings(n), core.RequestCeilings(d, n))
 	if err != nil {
 		return nil, core.OptionError("", err)
 	}

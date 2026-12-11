@@ -76,8 +76,12 @@ type Spec struct {
 	// nil means the backend decides (model/server dependent).
 	Default any
 	// LoadTime marks options whose change reloads the model.
-	LoadTime  bool
-	Placement Placement
+	LoadTime bool
+	// DeploymentLevel marks options that affect every user of a deployment
+	// (model reloads, memory, keep-alive). Requests may not change them
+	// unless the deployment limits mark them Adjustable (M4).
+	DeploymentLevel bool
+	Placement       Placement
 	// Applies lists endpoint kinds (ApplyChat, ...) the option is used by.
 	Applies []string
 }
@@ -95,6 +99,9 @@ func init() {
 			}
 			if s.Pattern != "" {
 				patterns[s.Pattern] = regexp.MustCompile(s.Pattern)
+			}
+			if s.LoadTime && !s.DeploymentLevel {
+				panic("options: load-time option " + driver + "." + s.Name + " must be deployment-level")
 			}
 			m[s.Name] = s
 		}
@@ -148,10 +155,13 @@ type Values map[string]any
 
 // Bound restricts an option. Min/Max apply to numeric options (durations in
 // seconds); Fixed forbids callers to change the option from its default.
+// Adjustable (deployment limits only, deployment-level options only) lets
+// callers change a deployment-level option per request within the bounds.
 type Bound struct {
-	Min   *float64 `yaml:"min,omitempty" json:"min,omitempty"`
-	Max   *float64 `yaml:"max,omitempty" json:"max,omitempty"`
-	Fixed bool     `yaml:"fixed,omitempty" json:"fixed,omitempty"`
+	Min        *float64 `yaml:"min,omitempty" json:"min,omitempty"`
+	Max        *float64 `yaml:"max,omitempty" json:"max,omitempty"`
+	Fixed      bool     `yaml:"fixed,omitempty" json:"fixed,omitempty"`
+	Adjustable bool     `yaml:"adjustable,omitempty" json:"adjustable,omitempty"`
 }
 
 // Limits maps option names to bounds.
@@ -285,6 +295,12 @@ func ValidateLimits(driver string, l Limits) error {
 		if (b.Min != nil || b.Max != nil) && !spec.numeric() {
 			return &Error{Option: name, Reason: "min/max only apply to numeric options"}
 		}
+		if b.Adjustable && !spec.DeploymentLevel {
+			return &Error{Option: name, Reason: "adjustable only applies to deployment-level options (" + strings.Join(DeploymentLevelNames(driver), ", ") + "); other options are adjustable unless fixed"}
+		}
+		if b.Adjustable && b.Fixed {
+			return &Error{Option: name, Reason: "an option cannot be both fixed and adjustable"}
+		}
 		if b.Min != nil && b.Max != nil && *b.Min > *b.Max {
 			return &Error{Option: name, Reason: fmt.Sprintf("min %v > max %v", *b.Min, *b.Max)}
 		}
@@ -297,8 +313,20 @@ func ValidateLimits(driver string, l Limits) error {
 	return nil
 }
 
+// DeploymentLevelNames lists the deployment-level options of driver, sorted.
+func DeploymentLevelNames(driver string) []string {
+	var out []string
+	for _, s := range Specs(driver) {
+		if s.DeploymentLevel {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
 // IntersectLimits returns the tightest combination of the given limits:
-// the larger Min, the smaller Max, Fixed if any is fixed. Nil inputs are
+// the larger Min, the smaller Max, Fixed if any is fixed, Adjustable if any
+// layer (in practice: the deployment) marks it adjustable. Nil inputs are
 // skipped.
 func IntersectLimits(ls ...Limits) Limits {
 	out := Limits{}
@@ -311,7 +339,7 @@ func IntersectLimits(ls ...Limits) Limits {
 }
 
 func intersect(a, b Bound) Bound {
-	r := Bound{Min: a.Min, Max: a.Max, Fixed: a.Fixed || b.Fixed}
+	r := Bound{Min: a.Min, Max: a.Max, Fixed: a.Fixed || b.Fixed, Adjustable: a.Adjustable || b.Adjustable}
 	if b.Min != nil && (r.Min == nil || *b.Min > *r.Min) {
 		r.Min = b.Min
 	}
@@ -350,7 +378,11 @@ func ValidateDefaults(driver string, defaults Values, limits Limits) error {
 //     set to the clamped backend default (e.g. num_thread 0=auto under a
 //     node ceiling of 4 becomes 4).
 //  4. Request values must lie within the effective bounds and must not
-//     change Fixed options; violations are rejected.
+//     change Fixed options; violations are rejected. Deployment-level
+//     options (Spec.DeploymentLevel: load-time options and keep_alive) may
+//     only be changed when the limits mark them Adjustable – otherwise only
+//     their current effective value is accepted (a no-op) – and keep_alive
+//     may never be negative ("forever") in a request.
 //  5. Result = defaults overlaid by request.
 //
 // limits are the deployment's effective limits (use IntersectLimits to
@@ -358,6 +390,13 @@ func ValidateDefaults(driver string, defaults Values, limits Limits) error {
 // caps derived from the node (e.g. {"num_thread": {Max: cpu_threads}}).
 // Unbounded options absent from all layers stay absent (backend default).
 func MergeOptions(driver string, templateDefaults, deploymentDefaults, request Values, limits, nodeCeilings Limits) (Values, error) {
+	return MergeRequest(driver, templateDefaults, deploymentDefaults, request, limits, nodeCeilings, nil)
+}
+
+// MergeRequest is MergeOptions with additional requestCeilings that bound
+// request values only (not inherited defaults), e.g. a node-derived num_ctx
+// ceiling for adjustable deployments.
+func MergeRequest(driver string, templateDefaults, deploymentDefaults, request Values, limits, nodeCeilings, requestCeilings Limits) (Values, error) {
 	m, ok := registry[driver]
 	if !ok {
 		return nil, fmt.Errorf("options: unknown driver %q", driver)
@@ -396,11 +435,20 @@ func MergeOptions(driver string, templateDefaults, deploymentDefaults, request V
 		if !inReq {
 			continue
 		}
-		if b.Fixed {
-			cur, has := out[name]
-			if !has || !equalValues(cur, rv) {
-				return nil, &Error{Layer: "request", Option: name, Reason: "option is fixed by the deployment and cannot be changed"}
+		cur, has := out[name]
+		same := has && equalValues(cur, rv)
+		if b.Fixed && !same {
+			return nil, &Error{Layer: "request", Option: name, Reason: "option is fixed by the deployment and cannot be changed"}
+		}
+		if spec.DeploymentLevel {
+			if !b.Adjustable && !same {
+				return nil, &Error{Layer: "request", Option: name, Reason: "option is set per deployment (it reloads the model or holds memory for all users) " +
+					"and cannot be changed per request unless the deployment marks it adjustable"}
 			}
+			if secs, ok := durationSeconds(rv); ok && spec.Type == TypeDuration && secs < 0 && !same {
+				return nil, &Error{Layer: "request", Option: name, Reason: "negative (forever) is not allowed in requests"}
+			}
+			b = intersect(b, requestCeilings[name])
 		}
 		if err := spec.checkBound(rv, b); err != nil {
 			return nil, &Error{Layer: "request", Option: name, Reason: err.Error()}

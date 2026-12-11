@@ -196,6 +196,7 @@ func TestMergeOptions(t *testing.T) {
 		},
 		{
 			name:    "request above limit rejected",
+			limits:  Limits{"num_ctx": {Adjustable: true}},
 			request: Values{"num_ctx": 32768},
 			wantErr: `request: option "num_ctx": value 32768 exceeds the maximum 16384`,
 		},
@@ -222,12 +223,14 @@ func TestMergeOptions(t *testing.T) {
 		},
 		{
 			name:     "request above node ceiling rejected",
+			limits:   Limits{"num_thread": {Adjustable: true}},
 			ceilings: Limits{"num_thread": {Max: p(4)}},
 			request:  Values{"num_thread": 8},
 			wantErr:  "exceeds the maximum 4",
 		},
 		{
 			name:     "request auto (0) under ceiling rejected as unlimited",
+			limits:   Limits{"num_thread": {Adjustable: true}},
 			ceilings: Limits{"num_thread": {Max: p(4)}},
 			request:  Values{"num_thread": 0},
 			wantErr:  "means unlimited",
@@ -250,15 +253,47 @@ func TestMergeOptions(t *testing.T) {
 		},
 		{
 			name:    "keep_alive forever rejected under max",
-			limits:  Limits{"keep_alive": {Max: p(3600)}},
+			limits:  Limits{"keep_alive": {Max: p(3600), Adjustable: true}},
 			request: Values{"keep_alive": -1},
-			wantErr: "means unlimited",
+			wantErr: "forever",
 		},
 		{
 			name:    "keep_alive duration bound",
-			limits:  Limits{"keep_alive": {Max: p(3600)}},
+			limits:  Limits{"keep_alive": {Max: p(3600), Adjustable: true}},
 			request: Values{"keep_alive": "2h"},
 			wantErr: "exceeds the maximum 3600",
+		},
+		{
+			name:    "deployment-level option rejected per request (M4)",
+			request: Values{"num_ctx": 4096},
+			wantErr: "set per deployment",
+		},
+		{
+			name:    "every load-time option and keep_alive is deployment-level",
+			request: Values{"num_batch": 64},
+			wantErr: "set per deployment",
+		},
+		{
+			name:    "keep_alive not adjustable by default",
+			request: Values{"keep_alive": "1m"},
+			wantErr: "set per deployment",
+		},
+		{
+			name:    "deployment-level option may repeat its effective value",
+			request: Values{"num_ctx": 8192, "keep_alive": "30m"},
+			want:    Values{"num_ctx": int64(8192), "temperature": 0.7, "keep_alive": "30m"},
+		},
+		{
+			name:    "adjustable deployment-level option within bounds",
+			limits:  Limits{"num_ctx": {Adjustable: true}, "keep_alive": {Adjustable: true}},
+			request: Values{"num_ctx": 4096, "keep_alive": "1m"},
+			want:    Values{"num_ctx": int64(4096), "temperature": 0.7, "keep_alive": "1m"},
+		},
+		{
+			name:    "keep_alive forever never allowed per request, even adjustable without max",
+			limits:  Limits{"keep_alive": {Adjustable: true}},
+			request: Values{"keep_alive": "-1s"},
+			wantErr: "forever",
 		},
 		{
 			name:       "invalid deployment default reported with layer",
@@ -283,6 +318,39 @@ func TestMergeOptions(t *testing.T) {
 				t.Fatalf("got  %#v\nwant %#v", got, tt.want)
 			}
 		})
+	}
+}
+
+// M4: request ceilings bound adjustable request values only, never the
+// inherited defaults.
+func TestMergeRequestCeilings(t *testing.T) {
+	l := Limits{"num_ctx": {Max: p(65536), Adjustable: true}}
+	rc := Limits{"num_ctx": {Max: p(16384)}}
+	got, err := MergeRequest(DriverOllama, Values{"num_ctx": 32768}, nil, nil, l, nil, rc)
+	if err != nil || got["num_ctx"] != int64(32768) {
+		t.Fatalf("default changed by request ceiling: %v %v", got, err)
+	}
+	if _, err := MergeRequest(DriverOllama, nil, nil, Values{"num_ctx": 20000}, l, nil, rc); err == nil || !strings.Contains(err.Error(), "exceeds the maximum 16384") {
+		t.Fatalf("request above ceiling: %v", err)
+	}
+	if _, err := MergeRequest(DriverOllama, nil, nil, Values{"num_ctx": 16384}, l, nil, rc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateAdjustable(t *testing.T) {
+	if err := ValidateLimits(DriverOllama, Limits{"num_ctx": {Adjustable: true, Max: p(8192)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateLimits(DriverOllama, Limits{"temperature": {Adjustable: true}}); err == nil {
+		t.Fatal("adjustable on a request option accepted")
+	}
+	if err := ValidateLimits(DriverOllama, Limits{"num_ctx": {Adjustable: true, Fixed: true}}); err == nil {
+		t.Fatal("fixed+adjustable accepted")
+	}
+	want := []string{"keep_alive", "main_gpu", "num_batch", "num_ctx", "num_gpu", "num_thread", "use_mmap"}
+	if got := DeploymentLevelNames(DriverOllama); !reflect.DeepEqual(got, want) {
+		t.Fatalf("deployment-level options %v", got)
 	}
 }
 
@@ -339,10 +407,54 @@ func TestJSONSchema(t *testing.T) {
 	if len(doc.Properties) != len(Specs(DriverOllama))-1 {
 		t.Errorf("got %d properties", len(doc.Properties))
 	}
+	if doc.Properties["num_ctx"]["x-modelbox-deployment-level"] != true {
+		t.Errorf("num_ctx not marked deployment-level: %v", nc)
+	}
 	if _, err := JSONSchema(DriverWhisperCPP, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := JSONSchema(DriverWhisperCPP, Values{"bogus": 1}, nil); err == nil {
 		t.Fatal("invalid defaults accepted")
+	}
+}
+
+// M4: in the request schema deployment-level options are const unless the
+// deployment marks them adjustable; adjustable ones get request ceilings and
+// keep_alive a non-negative minimum.
+func TestRequestSchema(t *testing.T) {
+	get := func(defaults Values, limits, rc Limits) map[string]map[string]any {
+		t.Helper()
+		s, err := RequestSchema(DriverOllama, defaults, limits, rc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(s)
+		var doc struct {
+			Properties map[string]map[string]any `json:"properties"`
+		}
+		_ = json.Unmarshal(b, &doc)
+		return doc.Properties
+	}
+	props := get(Values{"num_ctx": 8192, "keep_alive": "10m"}, Limits{"num_ctx": {Max: p(32768)}}, nil)
+	if props["num_ctx"]["const"] != 8192.0 || props["keep_alive"]["const"] != "10m" {
+		t.Fatalf("deployment-level options not const: %v %v", props["num_ctx"], props["keep_alive"])
+	}
+	if _, ok := props["num_batch"]["const"]; !ok {
+		t.Fatalf("num_batch (backend default) not const: %v", props["num_batch"])
+	}
+	if _, ok := props["use_mmap"]; ok {
+		t.Fatal("use_mmap without default must be omitted")
+	}
+	if _, ok := props["temperature"]["const"]; ok {
+		t.Fatal("request option became const")
+	}
+	props = get(Values{"num_ctx": 8192}, Limits{"num_ctx": {Max: p(32768), Adjustable: true}, "keep_alive": {Adjustable: true}},
+		Limits{"num_ctx": {Max: p(16384)}})
+	nc := props["num_ctx"]
+	if nc["maximum"] != 16384.0 || nc["default"] != 8192.0 || nc["x-modelbox-adjustable"] != true {
+		t.Fatalf("adjustable num_ctx: %v", nc)
+	}
+	if !strings.Contains(props["keep_alive"]["description"].(string), "at least 0s") {
+		t.Fatalf("keep_alive may be negative: %v", props["keep_alive"])
 	}
 }

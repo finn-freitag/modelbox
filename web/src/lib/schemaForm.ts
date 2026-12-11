@@ -21,6 +21,10 @@ export type JSONSchema = {
   properties?: Record<string, JSONSchema>
   additionalProperties?: boolean | JSONSchema
   required?: string[]
+  /** Deployment-level option (load-time options, keep_alive): not changeable per request unless adjustable. */
+  'x-modelbox-deployment-level'?: boolean
+  /** The deployment lets callers change this deployment-level option per request. */
+  'x-modelbox-adjustable'?: boolean
 }
 
 export type FieldKind =
@@ -49,6 +53,10 @@ export interface OptionField {
   pattern?: string
   /** Changing the option reloads the model (slow). */
   loadTime: boolean
+  /** Affects all users of a deployment; callers may only change it where the deployment marks it adjustable. */
+  deploymentLevel: boolean
+  /** Deployment-level option that this deployment lets callers change per request. */
+  adjustable: boolean
   group: OptionGroup
 }
 
@@ -132,6 +140,8 @@ export function describeProperty(name: string, p: JSONSchema): OptionField {
     default: p.default,
     hasDefault: p.default !== undefined,
     loadTime: /reloads the model/i.test(description),
+    deploymentLevel: p['x-modelbox-deployment-level'] === true,
+    adjustable: p['x-modelbox-adjustable'] === true,
     group: GROUP_OF[name] ?? 'advanced',
   }
   if (p.const !== undefined) {
@@ -307,8 +317,12 @@ export function groupFields(fields: OptionField[]): [OptionGroup, OptionField[]]
   return order.map((g) => [g, fields.filter((f) => f.group === g)] as [OptionGroup, OptionField[]]).filter(([, l]) => l.length > 0)
 }
 
-/** Limits editor helpers: bounds per option ({min,max,fixed}). */
-export type Bound = { min?: number; max?: number; fixed?: boolean }
+/**
+ * Limits editor helpers: bounds per option ({min,max,fixed,adjustable}).
+ * `adjustable` only applies to deployment-level options and lets callers
+ * change them per request within min/max.
+ */
+export type Bound = { min?: number; max?: number; fixed?: boolean; adjustable?: boolean }
 export type Limits = Record<string, Bound>
 
 /** Removes empty bounds so the payload only contains real limits. */
@@ -319,6 +333,7 @@ export function cleanLimits(l: Limits): Limits {
     if (b.min !== undefined && Number.isFinite(b.min)) nb.min = b.min
     if (b.max !== undefined && Number.isFinite(b.max)) nb.max = b.max
     if (b.fixed) nb.fixed = true
+    if (b.adjustable) nb.adjustable = true
     if (Object.keys(nb).length) out[k] = nb
   }
   return out
@@ -334,5 +349,7 @@ export function validateBound(f: OptionField, b: Bound): string | null {
   }
   if ((b.min !== undefined || b.max !== undefined) && !['integer', 'number', 'duration'].includes(f.kind))
     return 'Min/max only apply to numeric options'
+  if (b.adjustable && !f.deploymentLevel) return 'Only deployment-level options can be made adjustable (others are adjustable unless fixed)'
+  if (b.adjustable && b.fixed) return 'An option cannot be both fixed and adjustable per request'
   return null
 }

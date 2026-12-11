@@ -184,8 +184,9 @@ export const enrollTokens: EnrollToken[] = [
 export const settings: Settings = {
   allow_custom_models: true,
   allow_url_fetch: false,
-  max_binary_input_bytes: 20 * MiB,
-  default_rate_limit_per_minute: 0,
+  max_binary_input_bytes: 10 * MiB,
+  default_rate_limit_per_minute: 120,
+  default_concurrency_per_key: 4,
 }
 
 export const audit: AuditEntry[] = (() => {

@@ -107,7 +107,10 @@ function DefaultsEditor({ st }: { st: ReturnType<typeof useDefaultsState> }) {
     )
   return (
     <div className="stack-sm">
-      <p className="muted small">Leave a field empty to keep the template default (placeholder). Callers can still override defaults per request within the limits.</p>
+      <p className="muted small">
+        Leave a field empty to keep the template default (placeholder). Callers can override sampling and output defaults per request within the limits;
+        deployment-level options (<em>reload</em> badge, keep-alive) apply to everyone and can only be changed per request where the limits make them adjustable.
+      </p>
       <OptionsForm fields={st.fields} values={st.raw} onChange={st.setRaw} openGroups={2} />
     </div>
   )

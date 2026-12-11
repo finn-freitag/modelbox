@@ -365,6 +365,7 @@ export interface Settings {
   allow_url_fetch: boolean
   max_binary_input_bytes: number
   default_rate_limit_per_minute: number
+  default_concurrency_per_key: number
 }
 
 export interface AuditEntry {

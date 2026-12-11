@@ -129,7 +129,7 @@ export function OptionsForm({
                             reload
                           </Badge>
                         )}
-                        {f.kind === 'fixed' && <Badge>fixed</Badge>}
+                        {f.kind === 'fixed' && <Badge>{f.deploymentLevel && !f.adjustable ? 'per deployment' : 'fixed'}</Badge>}
                         {boundsText(f) && <span className="muted small">{boundsText(f)}</span>}
                       </label>
                       <OptionInput f={f} id={id} value={values[f.name]} onChange={(v) => onChange({ ...values, [f.name]: v })} />
@@ -146,7 +146,11 @@ export function OptionsForm({
   )
 }
 
-/** Editor for per-option bounds (deployment limits): min/max for numeric options, "fixed" for all. */
+/**
+ * Editor for per-option bounds (deployment limits): min/max for numeric
+ * options, "fixed" for all, "per request" (adjustable) for deployment-level
+ * options, which callers otherwise cannot change.
+ */
 export function LimitsEditor({ fields, limits, onChange }: { fields: OptionField[]; limits: Limits; onChange: (l: Limits) => void }) {
   const [adding, setAdding] = useState('')
   const used = Object.keys(limits)
@@ -155,7 +159,12 @@ export function LimitsEditor({ fields, limits, onChange }: { fields: OptionField
   const num = (s: string) => (s === '' ? undefined : Number(s))
   return (
     <div className="stack-sm">
-      {used.length === 0 && <p className="muted small">No limits: callers may use the full range allowed by the model schema.</p>}
+      <p className="muted small">
+        Callers may change sampling and output options within the limits below. Deployment-level options (marked <em>deployment</em>: context size, GPU/CPU and
+        batch settings, memory mapping, keep-alive) are set by the deployment defaults; enable <em>Per request</em> to let callers change them within min/max.
+        Requests can never keep a model loaded forever.
+      </p>
+      {used.length === 0 && <p className="muted small">No limits: callers may use the full range allowed by the model schema for request options.</p>}
       {used.length > 0 && (
         <div className="table-wrap">
           <table className="table table-compact">
@@ -165,6 +174,7 @@ export function LimitsEditor({ fields, limits, onChange }: { fields: OptionField
                 <th scope="col">Min</th>
                 <th scope="col">Max</th>
                 <th scope="col">Fixed</th>
+                <th scope="col">Per request</th>
                 <th scope="col">
                   <span className="sr-only">Remove</span>
                 </th>
@@ -179,7 +189,7 @@ export function LimitsEditor({ fields, limits, onChange }: { fields: OptionField
                 return (
                   <tr key={name}>
                     <td>
-                      <code>{name}</code>
+                      <code>{name}</code> {f?.deploymentLevel && <Badge tone="warn">deployment</Badge>}
                       {f && boundsText(f) && <div className="muted small">schema: {boundsText(f)}</div>}
                       {err && <div className="field-error">{err}</div>}
                     </td>
@@ -190,7 +200,14 @@ export function LimitsEditor({ fields, limits, onChange }: { fields: OptionField
                       <input type="number" step="any" aria-label={`${name} maximum`} disabled={!numeric} value={b.max ?? ''} onChange={(e) => set(name, { ...b, max: num(e.target.value) })} />
                     </td>
                     <td>
-                      <Switch checked={!!b.fixed} onChange={(v) => set(name, { ...b, fixed: v })} label={`${name} fixed`} />
+                      <Switch checked={!!b.fixed} onChange={(v) => set(name, { ...b, fixed: v, adjustable: v ? false : b.adjustable })} label={`${name} fixed`} />
+                    </td>
+                    <td>
+                      {f?.deploymentLevel ? (
+                        <Switch checked={!!b.adjustable} onChange={(v) => set(name, { ...b, adjustable: v, fixed: v ? false : b.fixed })} label={`${name} adjustable per request`} />
+                      ) : (
+                        <span className="muted small" title="Request options are adjustable unless fixed">always</span>
+                      )}
                     </td>
                     <td>
                       <button
@@ -220,6 +237,7 @@ export function LimitsEditor({ fields, limits, onChange }: { fields: OptionField
             .map((f) => (
               <option key={f.name} value={f.name}>
                 {f.name}
+                {f.deploymentLevel ? ' (deployment)' : ''}
               </option>
             ))}
         </select>

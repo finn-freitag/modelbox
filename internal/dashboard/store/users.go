@@ -247,12 +247,14 @@ func (q *Q) DeleteUserAPIKeys(ctx context.Context, userID string) ([]string, err
 	return ids, mapErr(rows.Err())
 }
 
-// TouchAPIKeys sets last_used_at for the given keys.
+// TouchAPIKeys sets last_used_at for the given keys, at most once per
+// minute per key (rows updated less than a minute before at are skipped).
 func (q *Q) TouchAPIKeys(ctx context.Context, ids []string, at time.Time) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	_, err := q.q.Exec(ctx, `UPDATE api_keys SET last_used_at = $2 WHERE id = ANY($1::uuid[])`, ids, at)
+	_, err := q.q.Exec(ctx, `UPDATE api_keys SET last_used_at = $2 WHERE id = ANY($1::uuid[])
+		AND (last_used_at IS NULL OR last_used_at < $2::timestamptz - interval '1 minute')`, ids, at)
 	return mapErr(err)
 }
 

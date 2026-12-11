@@ -243,15 +243,22 @@ type UsageRow struct {
 
 // Settings are the global runtime settings (admin-editable).
 type Settings struct {
-	AllowCustomModels         bool  `json:"allow_custom_models"`
-	AllowURLFetch             bool  `json:"allow_url_fetch"`
-	MaxBinaryInputBytes       int64 `json:"max_binary_input_bytes"`
-	DefaultRateLimitPerMinute int   `json:"default_rate_limit_per_minute"`
+	AllowCustomModels   bool  `json:"allow_custom_models"`
+	AllowURLFetch       bool  `json:"allow_url_fetch"`
+	MaxBinaryInputBytes int64 `json:"max_binary_input_bytes"`
+	// DefaultRateLimitPerMinute applies to API keys without an own limit and
+	// to web sessions (per user); 0 = unlimited.
+	DefaultRateLimitPerMinute int `json:"default_rate_limit_per_minute"`
+	// DefaultConcurrencyPerKey caps concurrent inference requests per API key
+	// (web sessions: per user); 0 = unlimited.
+	DefaultConcurrencyPerKey int `json:"default_concurrency_per_key"`
 }
 
-// DefaultSettings are used until an admin saves settings.
+// DefaultSettings are used until an admin saves settings (and for fields
+// missing from saved settings).
 func DefaultSettings() Settings {
-	return Settings{AllowCustomModels: true, AllowURLFetch: false, MaxBinaryInputBytes: 20 << 20}
+	return Settings{AllowCustomModels: true, AllowURLFetch: false, MaxBinaryInputBytes: 10 << 20,
+		DefaultRateLimitPerMinute: 120, DefaultConcurrencyPerKey: 4}
 }
 
 // TruncateUTF8 returns s (made valid UTF-8) cut to at most n bytes at a rune

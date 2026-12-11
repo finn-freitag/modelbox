@@ -80,6 +80,7 @@ func TestParseTemplateRejects(t *testing.T) {
 		{"bad digest", strings.Replace(ollamaYAML, "sha256:9077", "md5:9077", 1), "digest"},
 		{"unknown default", strings.Replace(ollamaYAML, "num_ctx: 8192,", "max_tokens: 5,", 1), "unknown option"},
 		{"default above limit", strings.Replace(ollamaYAML, "num_ctx: 8192,", "num_ctx: 65536,", 1), "exceeds the maximum"},
+		{"adjustable in template (M4)", strings.Replace(ollamaYAML, "num_ctx: { max: 32768 }", "num_ctx: { max: 32768, adjustable: true }", 1), "only be set on a deployment"},
 		{"bad limit", strings.Replace(ollamaYAML, "num_ctx: { max: 32768 }", "keep: { max: 1 }", 1), "limits"},
 		{"http license url", strings.Replace(ollamaYAML, "https://ai.google.dev", "http://ai.google.dev", 1), "license_url"},
 		{"bad tag", strings.Replace(ollamaYAML, "[office, multilingual]", "[Office]", 1), "tag"},

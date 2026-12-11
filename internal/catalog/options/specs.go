@@ -25,18 +25,20 @@ var (
 // ollamaSpecs: names and semantics follow ollama api/types.go (Options and
 // Runner) and the request types of /api/chat, /api/generate, /api/embed.
 var ollamaSpecs = []Spec{
-	// Load-time ("runner") options: changing them reloads the model.
-	{Name: "num_ctx", Type: TypeInt, Min: f(128), Max: f(2097152), LoadTime: true, Placement: PlacementOptions, Applies: allLLM,
+	// Load-time ("runner") options: changing them reloads the model. Like
+	// keep_alive they are deployment-level: callers may only change them where
+	// the deployment marks them adjustable (Bound.Adjustable).
+	{Name: "num_ctx", Type: TypeInt, Min: f(128), Max: f(2097152), LoadTime: true, DeploymentLevel: true, Placement: PlacementOptions, Applies: allLLM,
 		Description: "Context window size in tokens. Larger values need more RAM/VRAM. Backend default depends on server config and VRAM."},
-	{Name: "num_batch", Type: TypeInt, Min: f(1), Max: f(65536), Default: int64(512), LoadTime: true, Placement: PlacementOptions, Applies: allLLM,
+	{Name: "num_batch", Type: TypeInt, Min: f(1), Max: f(65536), Default: int64(512), LoadTime: true, DeploymentLevel: true, Placement: PlacementOptions, Applies: allLLM,
 		Description: "Prompt processing batch size."},
-	{Name: "num_gpu", Type: TypeInt, Min: f(-1), Max: f(1024), Unlimited: []float64{-1}, LoadTime: true, Placement: PlacementOptions, Applies: allLLM,
+	{Name: "num_gpu", Type: TypeInt, Min: f(-1), Max: f(1024), Unlimited: []float64{-1}, LoadTime: true, DeploymentLevel: true, Placement: PlacementOptions, Applies: allLLM,
 		Description: "Number of layers offloaded to the GPU; 0 = CPU only, -1 or unset = automatic."},
-	{Name: "main_gpu", Type: TypeInt, Min: f(0), Max: f(64), Default: int64(0), LoadTime: true, Placement: PlacementOptions, Applies: allLLM,
+	{Name: "main_gpu", Type: TypeInt, Min: f(0), Max: f(64), Default: int64(0), LoadTime: true, DeploymentLevel: true, Placement: PlacementOptions, Applies: allLLM,
 		Description: "Index of the GPU used for small tensors when splitting across GPUs."},
-	{Name: "use_mmap", Type: TypeBool, LoadTime: true, Placement: PlacementOptions, Applies: allLLM,
+	{Name: "use_mmap", Type: TypeBool, LoadTime: true, DeploymentLevel: true, Placement: PlacementOptions, Applies: allLLM,
 		Description: "Memory-map the model file instead of reading it into RAM."},
-	{Name: "num_thread", Type: TypeInt, Min: f(0), Max: f(1024), Default: int64(0), Unlimited: []float64{0}, LoadTime: true, Placement: PlacementOptions, Applies: allLLM,
+	{Name: "num_thread", Type: TypeInt, Min: f(0), Max: f(1024), Default: int64(0), Unlimited: []float64{0}, LoadTime: true, DeploymentLevel: true, Placement: PlacementOptions, Applies: allLLM,
 		Description: "CPU threads used for computation; 0 = automatic (physical cores). Capped by the node's CPU thread limit."},
 
 	// Sampling / generation options.
@@ -74,8 +76,8 @@ var ollamaSpecs = []Spec{
 		Description: "Mirostat learning rate."},
 
 	// Top-level request fields.
-	{Name: "keep_alive", Type: TypeDuration, Default: "5m", Placement: PlacementRequest, Applies: allLLM,
-		Description: "How long the model stays loaded after the request: duration string (\"30m\") or seconds; negative = forever, 0 = unload now."},
+	{Name: "keep_alive", Type: TypeDuration, Default: "5m", DeploymentLevel: true, Placement: PlacementRequest, Applies: allLLM,
+		Description: "How long the model stays loaded after the request: duration string (\"30m\") or seconds; negative = forever (deployment defaults only), 0 = unload now."},
 	{Name: "think", Type: TypeBoolOrEnum, Enum: []string{"low", "medium", "high"}, Placement: PlacementRequest, Applies: textGen,
 		Description: "Enable thinking for reasoning models: true/false or effort \"low\"/\"medium\"/\"high\"."},
 	{Name: "format", Type: TypeJSON, MaxLen: 65536, Placement: PlacementRequest, Applies: textGen,

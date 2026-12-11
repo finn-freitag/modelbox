@@ -170,6 +170,9 @@ func (c *Core) UpdateSettings(ctx context.Context, a Actor, s store.Settings) (s
 	if s.DefaultRateLimitPerMinute < 0 || s.DefaultRateLimitPerMinute > 1000000 {
 		return s, apierr.New(apierr.Validation, "default_rate_limit_per_minute must be between 0 and 1000000")
 	}
+	if s.DefaultConcurrencyPerKey < 0 || s.DefaultConcurrencyPerKey > 1000 {
+		return s, apierr.New(apierr.Validation, "default_concurrency_per_key must be between 0 and 1000")
+	}
 	if err := c.Store.Q().PutSettings(ctx, s); err != nil {
 		return s, err
 	}

@@ -257,12 +257,12 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
     const u = need('user')
     const d = bySlug(decodeURIComponent(r[1]))
     if (!canUse(u, d)) fail(404, 'not_found', 'model not found')
-    return ok<ModelDetail>({ ...modelInfo(d), options_schema: optionSchema(d.driver, modelInfo(d).defaults, d.limits) })
+    return ok<ModelDetail>({ ...modelInfo(d), options_schema: optionSchema(d.driver, modelInfo(d).defaults, d.limits, true) })
   }
   if ((r = m(/^\/models\/([^/]+)\/schema$/)) && method === 'GET') {
     need('user')
     const d = bySlug(decodeURIComponent(r[1]))
-    return ok(optionSchema(d.driver, modelInfo(d).defaults, d.limits))
+    return ok(optionSchema(d.driver, modelInfo(d).defaults, d.limits, true))
   }
 
   // --- catalog

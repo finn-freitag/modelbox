@@ -8,7 +8,14 @@ const schema: JSONSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    num_ctx: { type: 'integer', minimum: 128, maximum: 32768, default: 8192, description: 'Context window size in tokens. Changing it reloads the model.' },
+    num_ctx: {
+      type: 'integer',
+      minimum: 128,
+      maximum: 32768,
+      default: 8192,
+      description: 'Context window size in tokens. Changing it reloads the model.',
+      'x-modelbox-deployment-level': true,
+    },
     temperature: { type: 'number', minimum: 0, maximum: 5, default: 0.8, description: 'Sampling temperature.' },
     stop: { anyOf: [{ type: 'string', minLength: 1, maxLength: 256 }, { type: 'array', items: { type: 'string', maxLength: 256 }, maxItems: 16 }], description: 'Stop sequences.' },
     keep_alive: { anyOf: [{ type: 'string' }, { type: 'integer' }], default: '30m', description: 'How long the model stays loaded.' },
@@ -88,8 +95,29 @@ describe('limits', () => {
     expect(validateBound(by.use_mmap, { max: 1 })).toMatch(/numeric/)
     expect(validateBound(by.use_mmap, { fixed: true })).toBeNull()
   })
+  it('adjustable only for deployment-level options, never with fixed', () => {
+    expect(by.num_ctx.deploymentLevel).toBe(true)
+    expect(by.temperature.deploymentLevel).toBe(false)
+    expect(validateBound(by.num_ctx, { max: 4096, adjustable: true })).toBeNull()
+    expect(validateBound(by.temperature, { adjustable: true })).toMatch(/deployment-level/)
+    expect(validateBound(by.num_ctx, { adjustable: true, fixed: true })).toMatch(/both/)
+  })
   it('cleanLimits drops empty bounds', () => {
-    expect(cleanLimits({ a: {}, b: { max: 3, min: undefined }, c: { fixed: false }, d: { fixed: true } })).toEqual({ b: { max: 3 }, d: { fixed: true } })
+    expect(cleanLimits({ a: {}, b: { max: 3, min: undefined }, c: { fixed: false }, d: { fixed: true }, e: { adjustable: true, max: 9 } })).toEqual({
+      b: { max: 3 },
+      d: { fixed: true },
+      e: { max: 9, adjustable: true },
+    })
+  })
+  it('request schema: deployment-level options are const unless adjustable', () => {
+    const req = describeSchema(optionSchema('ollama', { num_ctx: 2048, keep_alive: '10m' }, {}, true))
+    const rb = Object.fromEntries(req.map((f) => [f.name, f]))
+    expect(rb.num_ctx).toMatchObject({ kind: 'fixed', default: 2048, deploymentLevel: true })
+    expect(rb.keep_alive.kind).toBe('fixed')
+    expect(rb.temperature.kind).toBe('number')
+    const adj = describeSchema(optionSchema('ollama', { num_ctx: 2048 }, { num_ctx: { max: 4096, adjustable: true } }, true))
+    const ab = Object.fromEntries(adj.map((f) => [f.name, f]))
+    expect(ab.num_ctx).toMatchObject({ kind: 'integer', max: 4096, adjustable: true })
   })
 })
 

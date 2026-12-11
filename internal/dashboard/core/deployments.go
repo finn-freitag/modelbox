@@ -556,6 +556,31 @@ func NodeCeilings(n *store.Node) options.Limits {
 	return options.Limits{"num_thread": {Max: &mx}}
 }
 
+// BytesPerContextToken is the KV-cache memory assumed per context token when
+// deriving a node's num_ctx ceiling for requests (a conservative middle for
+// small/medium models with f16 cache; q8_0 halves it).
+const BytesPerContextToken = 128 << 10
+
+// MinContextCeiling is the lowest num_ctx ceiling ever derived.
+const MinContextCeiling = 2048
+
+// RequestCeilings are caps for request values of adjustable
+// deployment-level options derived from the node (M4): num_ctx ≤ (node
+// memory budget − model size) / BytesPerContextToken. They never clamp
+// deployment defaults (set by installers).
+func RequestCeilings(d *store.Deployment, n *store.Node) options.Limits {
+	if n == nil || d == nil {
+		return nil
+	}
+	c := NodeCapacity(n)
+	budget := c.RAM + c.VRAM - d.Template.Requirements.RAM.Bytes()
+	if c.RAM+c.VRAM <= 0 {
+		return nil // unknown hardware
+	}
+	mx := float64(max(budget/BytesPerContextToken, MinContextCeiling))
+	return options.Limits{"num_ctx": {Max: &mx}}
+}
+
 // DeploymentProto converts a stored deployment to the control-plane spec.
 func (c *Core) DeploymentProto(ctx context.Context, d *store.Deployment) *modelboxv1.Deployment {
 	n, _ := c.Store.Q().GetNode(ctx, d.NodeID)

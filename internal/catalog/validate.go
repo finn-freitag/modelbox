@@ -206,6 +206,13 @@ func (t *Template) Validate() error {
 	}
 
 	if knownDriver {
+		for name, b := range t.Limits {
+			if b.Adjustable {
+				// Only the operator of a deployment may let callers change
+				// deployment-level options (M4); a catalog cannot.
+				p.addf("limits: option %q: adjustable can only be set on a deployment", name)
+			}
+		}
 		if err := options.ValidateLimits(t.Driver, t.Limits); err != nil {
 			p.addf("limits: %v", err)
 		} else if nd, err := options.Normalize(t.Driver, t.Defaults); err != nil {

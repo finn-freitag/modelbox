@@ -61,7 +61,8 @@ func (u *Usage) Add(p *authz.Principal, d *store.Deployment, latency time.Durati
 	}
 }
 
-// TouchKey records key usage without a usage row (e.g. MCP list calls).
+// TouchKey records key usage without a usage row (any authenticated use,
+// e.g. GET /v1/models or MCP list calls); written with the next flush.
 func (u *Usage) TouchKey(p *authz.Principal) {
 	if p == nil || p.Key == nil {
 		return

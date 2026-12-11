@@ -82,6 +82,9 @@ func (s *Server) verify(ctx context.Context, token string, _ *http.Request) (*au
 		}
 		return ti, nil
 	}
+	if s.GW != nil && s.GW.Usage != nil {
+		s.GW.Usage.TouchKey(p)
+	}
 	ti := &auth.TokenInfo{UserID: p.UserID, Scopes: []string{string(authz.ScopeMCP)}, Extra: map[string]any{"mbx": principalInfo{p: p, rateLimit: k.RateLimitPerMinute}}}
 	if k.ExpiresAt != nil {
 		ti.Expiration = *k.ExpiresAt
@@ -223,10 +226,19 @@ func (s *Server) optionsSchema(tool string, ms []core.Model, aggregate bool) map
 		sch = s.Core.OptionsSchema(ms[0])
 	} else {
 		var err error
-		if sch, err = options.JSONSchema(ms[0].D.Driver, nil, nil); err != nil {
+		if sch, err = options.RequestSchema(ms[0].D.Driver, nil, nil, nil); err != nil {
 			sch = map[string]any{"type": "object"}
 		}
 		sch["description"] = "Model options; defaults and bounds depend on the model (see the model's schema endpoint)."
+		// Deployment-level options differ per model (and are mostly not
+		// adjustable): leave them out of the shared schema.
+		if props, ok := sch["properties"].(map[string]any); ok {
+			for name, p := range props {
+				if pm, ok := p.(map[string]any); ok && pm["x-modelbox-deployment-level"] == true {
+					delete(props, name)
+				}
+			}
+		}
 	}
 	delete(sch, "$schema")
 	if props, ok := sch["properties"].(map[string]any); ok {
@@ -367,6 +379,11 @@ func (s *Server) call(ctx context.Context, pi principalInfo, tool string, ms []c
 	if err := s.GW.RateLimit(pi.p, pi.rateLimit); err != nil {
 		return toolError(err)
 	}
+	release, err := s.GW.Acquire(pi.p)
+	if err != nil {
+		return toolError(err)
+	}
+	defer release()
 	res, prompt, completion, err := s.run(ctx, m, tool, &a)
 	if s.GW.Usage != nil {
 		s.GW.Usage.Add(pi.p, m.D, 0, prompt, completion, err != nil)
