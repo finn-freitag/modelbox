@@ -8,7 +8,7 @@ Pick a model from the catalog, deploy it with one click, hand out an API key —
 your network.
 
 - **One endpoint for every model**: `/v1` works with any OpenAI SDK (chat, completions, embeddings,
-  speech-to-text, streaming), `/api/v1/models/{slug}` exposes every driver option (`num_ctx`, `seed`,
+  speech-to-text, streaming), `/api/v1/models/{slug}` exposes the driver options (`seed`, `top_k`,
   `think`, whisper `beam_size`, …), `/mcp` plugs the models into Claude Code, Claude Desktop, Cursor and
   other MCP clients as tools (chat, embed, similarity, OCR, transcribe).
 - **Curated catalog**: 33 verified templates — Gemma 4, Qwen 3, Llama 3.2, Mistral Small, Phi-4, Granite,
@@ -95,7 +95,7 @@ docker compose up -d
 docker compose logs dashboard | grep -A3 "first admin"     # one-time admin password
 ```
 
-Open <http://localhost:8080>, log in and set a new password. The local node enrolls itself
+Open <http://localhost:8080> on the same machine, log in and set a new password. The local node enrolls itself
 automatically (single-use bootstrap token) and shows up under **Nodes**. Then:
 
 1. **Catalog** → *SmolLM2 135M* (or *Gemma 4 E4B* if you have the RAM) → **Deploy**.
@@ -108,8 +108,10 @@ curl http://localhost:8080/v1/chat/completions -H "Authorization: Bearer $KEY" \
   -d '{"model":"smollm2-135m","messages":[{"role":"user","content":"Hello!"}]}'
 ```
 
-Behind a domain, put a TLS reverse proxy in front (see [deploy/dashboard](deploy/dashboard), Caddy
-profile) and set `MODELBOX_PUBLIC_URL=https://…`. Without any TLS, keep port 8080 on localhost/LAN.
+The quickstart speaks plain HTTP and publishes port 8080 on `127.0.0.1` only. For access from other
+machines run the dashboard behind TLS ([deploy/dashboard](deploy/dashboard) with the Caddy profile, or your
+own reverse proxy) with `MODELBOX_PUBLIC_URL=https://…` – never expose plain HTTP: session cookies would not be
+`Secure` and passwords and API keys would travel in clear text.
 
 ## Production setup
 
@@ -126,6 +128,11 @@ $EDITOR .env          # POSTGRES_PASSWORD, MODELBOX_PUBLIC_URL, MODELBOX_DOMAIN,
 chmod 600 .env
 docker compose --profile caddy up -d   # automatic HTTPS via Caddy (ports 80/443 + 7443)
 ```
+
+Without the Caddy profile the dashboard listens on `127.0.0.1:8080` only; put your own TLS proxy on the same host
+and set `MODELBOX_TRUSTED_PROXIES` to its address as seen by the dashboard (see the comments in
+[deploy/dashboard/docker-compose.yml](deploy/dashboard/docker-compose.yml)). If you set
+`MODELBOX_ADMIN_PASSWORD`, remove it from `.env` after the first start (it must be changed at first login anyway).
 
 Port **7443** (gRPC, mTLS) must be reachable from the nodes; the web/API port only from clients.
 Back up the `dashboard-data` volume (private CA) and PostgreSQL.
@@ -160,19 +167,24 @@ for all options, hard resource ceilings and GPU group ids.
 **Nodes → (node) → Limits**: RAM, VRAM, disk, CPU threads, max loaded models and parallel requests.
 Effective limits can only be lower than the node's ceilings (detected hardware or `MODELBOX_NODE_LIMITS_*`).
 The scheduler reserves each deployment's requirements against these budgets, the agent refuses
-downloads over its disk budget, and request options are clamped (e.g. `num_thread`).
+downloads over its disk budget, and request options are bounded (e.g. `num_thread`).
 
 ### 4. Browse the catalog and deploy
 
 **Catalog** lists every template with capabilities, license and requirements. **Deploy** shows which
-nodes fit (and why others do not), lets you choose a slug, node, default options and bounds (e.g. cap
-`num_ctx` at 16384), and whether the model is available to all users or only to granted users.
+nodes fit (and why others do not), lets you choose a slug, node, default options and bounds, and whether
+the model is available to all users or only to granted users. Options that affect everyone using the
+deployment – context size (`num_ctx`), GPU/CPU/batch settings and `keep_alive` – are set by the deployment
+defaults; callers can only change them per request if you enable **Limits → Per request** for that option
+(e.g. `num_ctx` up to 16384).
 Progress (download, verification, warm-up) is live in **Deployments**.
 
 ### 5. Create an API key and use the models
 
 **API keys → Create key**: scopes `inference` (`/v1`, native API), `mcp` (`/mcp`), `manage`
-(management API, installers/admins), all models or a selection, optional expiry and rate limit.
+(management API, installers/admins), all models or a selection, optional expiry and rate limit
+(default 120 requests/min and 4 concurrent requests per key, see **Settings**). Creating keys, users, roles,
+passwords and settings always needs a logged-in session – API keys cannot do it.
 The secret is shown once. Each model page has copy-paste snippets.
 
 **OpenAI SDK** (Python; any OpenAI-compatible client works the same way):
@@ -184,7 +196,7 @@ client = OpenAI(base_url="https://modelbox.example.com/v1", api_key="mbx_...")
 r = client.chat.completions.create(
     model="gemma4-e4b",                                  # deployment slug
     messages=[{"role": "user", "content": "Summarize this e-mail: ..."}],
-    extra_body={"options": {"num_ctx": 16384}},          # any driver option
+    extra_body={"options": {"top_k": 20, "seed": 42}},   # driver options (see the model's schema)
 )
 print(r.choices[0].message.content)
 
@@ -235,7 +247,9 @@ request (a role change or revoked grant takes effect immediately).
 
 - **No unauthenticated inference**; API keys only in headers (`Authorization: Bearer` / `x-api-key`),
   stored as SHA-256; sessions are HttpOnly cookies with CSRF header + Origin checks; passwords argon2id;
-  login rate limiting.
+  login rate limiting; revocation (logout, disabled users, deleted keys, role changes) also ends live event
+  streams; per-key rate and concurrency limits; deployment-level options cannot be changed by callers unless
+  the deployment allows it.
 - **Private CA** in the dashboard; nodes enroll with a single-use, expiring token that also pins the CA
   fingerprint; node certificates (90 days) renew automatically; revocation is enforced on every
   connection and every inference request.
@@ -282,7 +296,7 @@ The catalog is generated from [templates/](templates) (`make catalog`); see
 
 - Dashboard: environment variables, documented in [docs/API.md → Configuration](docs/API.md#configuration)
   and [deploy/dashboard/.env.example](deploy/dashboard/.env.example). Runtime settings (custom models,
-  URL fetching for MCP, binary input cap, default rate limit) are in the UI under **Settings**.
+  URL fetching for MCP, binary input cap, default rate and concurrency limits) are in the UI under **Settings**.
 - Node: environment variables or `node.yaml`, see [deploy/node/README.md](deploy/node/README.md),
   [deploy/node/.env.example](deploy/node/.env.example) and
   [deploy/node/node.yaml.example](deploy/node/node.yaml.example).
@@ -314,6 +328,10 @@ Layout: `cmd/` (binaries), `internal/dashboard/` (API, auth, gateway, MCP, sched
 `internal/catalog/`, `web/` (React UI, embedded into the dashboard binary), `templates/`, `deploy/`.
 CI: [.github/workflows](.github/workflows) (tests, govulncheck, image builds; nightly E2E; multi-arch
 release images on `ghcr.io/finn-freitag/modelbox-dashboard` and `ghcr.io/finn-freitag/modelbox-node`).
+
+Image tags: `X.Y.Z` and `X.Y` for releases, `latest` = the newest release (the compose files default to it via
+`MODELBOX_VERSION`), `edge` = the current main branch, `sha-<short>` for every build. Pin `MODELBOX_VERSION` to a
+release in production.
 
 ## License
 

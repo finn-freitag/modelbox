@@ -179,7 +179,7 @@ paths:
     post:
       tags: [auth]
       operationId: changePassword
-      summary: Change the own password. Session only (not with API keys). Other sessions of the user are revoked.
+      summary: Change the own password. Session only (not with API keys). Other sessions of the user (and their event streams) are revoked; the current session and the user's API keys stay valid.
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -219,7 +219,8 @@ paths:
     post:
       tags: [users]
       operationId: createUser
-      summary: Create a user (admin).
+      summary: Create a user (admin, interactive session only).
+      description: API keys (even admin keys with scope `manage`) get `403` with `details.session_required`.
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -259,7 +260,12 @@ paths:
       summary: Update name, role, disabled flag or reset the password (admin).
       description: |
         The last enabled admin cannot be demoted or disabled (`409 conflict`). Disabling a user or resetting the
-        password revokes all their sessions; role changes take effect immediately for sessions and API keys.
+        password revokes all their sessions and closes their event streams; a password reset of another user also
+        deletes all of that user's API keys and forces a password change at the next login. Role changes take
+        effect immediately for sessions, API keys and event streams.
+
+        Changing `role`, setting `password` or re-enabling (`disabled: false`) requires an interactive session:
+        API keys get `403` with `details.session_required` (they may still change `name` or disable users).
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -523,7 +529,8 @@ paths:
       description: |
         Only present fields change. `defaults` and `limits` replace the previous objects entirely and are validated
         strictly against the driver option schema and the template limits. Changing load-time defaults
-        (num_ctx, num_gpu, ...) pushes a new revision to the node.
+        (num_ctx, num_gpu, ...) pushes a new revision to the node. Deployment-level options (load-time options and
+        `keep_alive`) can only be changed per request where `limits.<option>.adjustable` is true.
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -741,7 +748,7 @@ paths:
     put:
       tags: [settings]
       operationId: updateSettings
-      summary: Replace the global settings (admin).
+      summary: Replace the global settings (admin, interactive session only).
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -844,7 +851,12 @@ paths:
         | `node.deleted` | `{"id": "<uuid>"}` | installers, admins |
         | `catalog` | `{"generated_at": "..."}` after a reload | installers, admins |
 
-        A comment line `: ping` is sent every 15 s. Clients should refetch lists after reconnecting.
+        A comment line `: ping` is sent every 15 s. On every ping the credential (session or API key) is re-validated:
+        the stream ends when the session ended, the key was deleted or expired, or the user was disabled, deleted or
+        demoted below the management surface; visibility always follows the current role. Logout, password
+        change/reset, role change, disabling or deleting the user and deleting the key end the stream immediately.
+        Plain users receive the reduced deployment view (see `Deployment`). At most 8 concurrent streams per user
+        (`429` beyond). Clients should refetch lists after reconnecting.
       responses:
         "200":
           description: Event stream.
@@ -858,6 +870,7 @@ paths:
                     event: deployment
                     data: {"id":"7d1c...","slug":"gemma4-e4b","status":{"phase":"pulling","progress_bytes":1048576,"total_bytes":6583656264}}
         "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   # -------------------------------------------------------------------------
   # Native per-model API
@@ -1040,7 +1053,7 @@ paths:
         `prompt` is rejected; for general vision models the default is
         "Extract all text from this image. Return it as Markdown, preserving structure (headings, lists, tables)."
         PDF input is not supported in v1 (`415`): render pages to images client-side.
-        Maximum image size: setting `max_binary_input_bytes` (default 20 MiB).
+        Maximum image size: setting `max_binary_input_bytes` (default 10 MiB).
       security:
         - bearerKey: []
         - apiKeyHeader: []
@@ -1174,8 +1187,10 @@ paths:
         `temperature`, `top_p`, `max_tokens` / `max_completion_tokens`, `stop`, `seed`, `presence_penalty`,
         `frequency_penalty`, `reasoning_effort` (`low`/`medium`/`high` → think), `stream`,
         `stream_options.include_usage`, `logprobs`, `top_logprobs`. Extensions: an `options` object with any
-        ollama option of the model schema (`num_ctx`, `top_k`, `min_p`, `repeat_penalty`, `keep_alive`, `think`, ...),
-        plus top-level `top_k`, `min_p`, `repeat_penalty`, `num_ctx`, `keep_alive` for SDK convenience.
+        ollama option of the model schema (`top_k`, `min_p`, `repeat_penalty`, `think`, ...), plus top-level `top_k`,
+        `min_p`, `repeat_penalty`, `num_ctx`, `keep_alive` for SDK convenience. Deployment-level options (`num_ctx`,
+        `num_batch`, `num_gpu`, `main_gpu`, `num_thread`, `use_mmap`, `keep_alive`) are rejected (`400 invalid_option`)
+        unless the deployment marks them adjustable or the value equals the deployment's effective value.
         Not supported: `n > 1`, `logit_bias`, remote image URLs.
       security:
         - bearerKey: []
@@ -1328,7 +1343,7 @@ paths:
         2025-03-26. Tools: `list_models` plus `chat`, `complete`, `embed`, `similarity`, `ocr`, `transcribe`, each
         with a required `model` argument (slug) limited to the models the key can use and an `options` object.
         Binary inputs (`image`, `audio`) are base64 strings capped by the setting `max_binary_input_bytes`
-        (default 20 MiB); a `url` input is only accepted when the admin setting `allow_url_fetch` is on.
+        (default 10 MiB); a `url` input is only accepted when the admin setting `allow_url_fetch` is on.
         Requests with an `Origin` header that does not match the public URL get `403`. Missing/invalid keys get
         `401` with `WWW-Authenticate: Bearer`.
       security:
@@ -1563,9 +1578,21 @@ components:
           min: { type: number }
           max: { type: number }
           fixed: { type: boolean, description: Callers may not change the default. }
+          adjustable:
+            type: boolean
+            description: |
+              Deployment limits only, deployment-level options only (`num_ctx`, `num_batch`, `num_gpu`, `main_gpu`,
+              `num_thread`, `use_mmap`, `keep_alive`): callers may change the option per request within `min`/`max`.
+              Without it requests may only repeat the effective value. Requests can never send a negative
+              `keep_alive`; an adjustable `num_ctx` is also capped by a node-derived ceiling. Not allowed together
+              with `fixed`, and rejected in catalog templates.
     OptionsSchema:
       type: object
-      description: JSON Schema (draft 2020-12) of an `options` object; `additionalProperties` is false.
+      description: |
+        JSON Schema (draft 2020-12) of an `options` object; `additionalProperties` is false. Deployment-level options
+        carry `x-modelbox-deployment-level: true`. In per-request schemas (model info, `/schema`, MCP tools) they are
+        `const` (their effective value) unless the deployment marks them adjustable (`x-modelbox-adjustable: true`,
+        bounded, `keep_alive` ≥ 0); in template/driver schemas (deployment defaults) they are regular properties.
       additionalProperties: true
 
     # ---------------------------------------------------------------- auth / users
@@ -1613,7 +1640,11 @@ components:
         name: { type: string, maxLength: 100 }
         role: { $ref: "#/components/schemas/Role" }
         disabled: { type: boolean }
-        password: { type: string, minLength: 12, maxLength: 1024, description: Admin password reset. }
+        password:
+          type: string
+          minLength: 12
+          maxLength: 1024
+          description: Admin password reset (session only). Revokes the user's sessions and, for other users, their API keys.
     Permission:
       type: string
       description: UI hint; the server enforces authorization independently.
@@ -1800,18 +1831,20 @@ components:
         template:
           description: Snapshot of the template at creation time (catalog changes never alter existing deployments).
           $ref: "#/components/schemas/Template"
-        node_id: { type: string, format: uuid }
-        node_name: { type: string }
+        node_id:
+          type: string
+          description: Node UUID; empty string for callers below installer.
+        node_name: { type: string, description: Omitted for callers below installer. }
         node_online: { type: boolean }
         defaults: { $ref: "#/components/schemas/OptionValues" }
         limits: { $ref: "#/components/schemas/OptionLimits" }
         available_to_all: { type: boolean }
         grants:
           type: array
-          description: User ids granted access (in addition to `available_to_all`).
+          description: User ids granted access (in addition to `available_to_all`). Callers below installer only see their own id (if granted).
           items: { type: string, format: uuid }
-        created_by: { type: [string, "null"], format: uuid }
-        created_by_email: { type: string }
+        created_by: { type: [string, "null"], format: uuid, description: "null for callers below installer unless they created it." }
+        created_by_email: { type: string, description: Omitted for callers below installer. }
         revision: { type: integer, format: int64 }
         status: { $ref: "#/components/schemas/DeploymentStatus" }
         can_edit: { type: boolean, description: Whether the caller may edit/delete this deployment. }
@@ -2000,15 +2033,27 @@ components:
     # ---------------------------------------------------------------- settings / audit / usage
     Settings:
       type: object
-      required: [allow_custom_models, allow_url_fetch, max_binary_input_bytes, default_rate_limit_per_minute]
+      required: [allow_custom_models, allow_url_fetch, max_binary_input_bytes, default_rate_limit_per_minute, default_concurrency_per_key]
+      description: Changing settings requires an interactive admin session (API keys get `403`).
       properties:
-        allow_custom_models: { type: boolean, default: true, description: Installers may deploy custom (non-catalog) models. }
+        allow_custom_models: { type: boolean, default: false, description: Installers may deploy custom (non-catalog) models. }
         allow_url_fetch:
           type: boolean
           default: false
           description: MCP tools may fetch image/audio inputs from https URLs (SSRF risk; private addresses are always blocked).
-        max_binary_input_bytes: { type: integer, minimum: 1024, maximum: 268435456, default: 20971520 }
-        default_rate_limit_per_minute: { type: integer, minimum: 0, default: 0, description: Per API key when the key has no own limit; 0 = unlimited. }
+        max_binary_input_bytes: { type: integer, minimum: 1024, maximum: 268435456, default: 10485760 }
+        default_rate_limit_per_minute:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 120
+          description: Per API key when the key has no own limit, and per user for web sessions; 0 = unlimited.
+        default_concurrency_per_key:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          default: 4
+          description: Concurrent inference requests per API key (web sessions per user); 0 = unlimited. Excess requests get `429`.
     AuditEntry:
       type: object
       required: [id, at, action]

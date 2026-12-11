@@ -21,18 +21,29 @@ dashboard configuration.
   256-bit random, stored as sha256; idle timeout `MODELBOX_SESSION_IDLE`, absolute `MODELBOX_SESSION_MAX_AGE`).
   Every cookie-authenticated POST/PUT/PATCH/DELETE (including login) must send `X-Modelbox-CSRF: 1` and an `Origin`
   (or `Referer`) equal to `MODELBOX_PUBLIC_URL`'s origin, otherwise `403 csrf`. Logins are rate limited per client
-  IP (10 failures / 15 min) and per account (5 / 15 min); `X-Forwarded-For` is only honoured from
-  `MODELBOX_TRUSTED_PROXIES`. Passwords: at least 12 characters, argon2id.
-- **Forced password change.** The bootstrap admin with a generated password and users whose password an admin reset
-  have `must_change_password: true`; until they change it, sessions may only call `auth/me`, `auth/logout` and
+  (10 failures / 15 min; IPv6 clients are grouped by /64) and per account (5 / 15 min); `X-Forwarded-For` is
+  only honoured from `MODELBOX_TRUSTED_PROXIES`. Passwords: at least 12 characters, argon2id. Request bodies
+  must arrive within 30 s (management, login), 2 min (JSON inference, MCP) or 10 min (multipart uploads).
+- **Forced password change.** The bootstrap admin (generated password, or one from `MODELBOX_ADMIN_PASSWORD` unless
+  `MODELBOX_ADMIN_PASSWORD_MUST_CHANGE=false`) and users whose password an admin reset have
+  `must_change_password: true`; until they change it, sessions may only call `auth/me`, `auth/logout` and
   `auth/change-password`.
+- **Password changes.** Changing the own password ends the user's other sessions (and their event streams) but
+  keeps the current session and the user's API keys. An admin password reset ends all sessions of the user and
+  **deletes all of their API keys** (the account may be compromised).
 - **API keys** (`mbx_` + 43 base62 chars) are created in the UI (`POST /api/v1/api-keys`, session only, shown once,
   stored as sha256 + 8-char display prefix). Send `Authorization: Bearer mbx_...` or `x-api-key: mbx_...`, never in
   URLs. Scopes: `inference`, `mcp`, `manage` (`manage` needs role installer or admin). Model scope: `all_models` or
   a list of deployment ids. Effective access is evaluated per request: *key model scope ∩ models the owner can use
   right now* (admins: all; others: deployments marked `available_to_all`, granted to them, or created by them).
   Optional expiry and per-key rate limit (requests/minute; default from the `default_rate_limit_per_minute`
-  setting).
+  setting, 120 for new installations, which also limits web sessions per user). At most
+  `default_concurrency_per_key` (default 4) inference requests per key (web sessions: per user) run at the same
+  time; more get `429 rate_limited`.
+- **Interactive session required** for sensitive account administration: creating users, changing roles,
+  setting passwords, re-enabling users, changing settings, creating API keys and changing the own password are
+  refused for API keys (`403`, `details.session_required: true`), even for admin keys with scope `manage`.
+  A leaked manage key therefore cannot be turned into a persistent interactive account.
 
 Roles: `user` (use granted models, own keys/usage) < `installer` (+ catalog, deployments they create, custom models,
 nodes read-only) < `admin` (+ users, nodes, enrollment tokens, settings, audit log, everything).
@@ -45,7 +56,7 @@ KEY=mbx_...; BASE=https://modelbox.example.com
 # OpenAI-compatible (any OpenAI SDK: base_url=$BASE/v1, api_key=$KEY, model=<deployment slug>)
 curl -s $BASE/v1/chat/completions -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
   "model": "gemma4-e4b", "messages": [{"role": "user", "content": "Summarize: ..."}],
-  "temperature": 0.2, "options": {"num_ctx": 16384}, "stream": true, "stream_options": {"include_usage": true}}'
+  "temperature": 0.2, "options": {"top_k": 20}, "stream": true, "stream_options": {"include_usage": true}}'
 
 curl -s $BASE/v1/embeddings -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
   -d '{"model": "bge-m3", "input": ["first text", "second text"]}'
@@ -68,7 +79,17 @@ defaults → deployment defaults → request `options`. Bounds = schema ∩ temp
 ceilings (e.g. `num_thread` ≤ the node's `cpu_threads`). Request values outside the bounds, options that do not apply
 to the endpoint, unknown options (the error lists the allowed ones) and changes to `fixed` options are rejected with
 `400 invalid_option`; inherited defaults are clamped. `GET /api/v1/models/{slug}/schema` returns the JSON Schema with
-the effective defaults and bounds. On `/v1` the usual OpenAI fields map to these options (`max_tokens` →
+the effective defaults and bounds of what a caller may send.
+
+**Deployment-level options.** Options that affect every user of a deployment – the load-time options `num_ctx`,
+`num_batch`, `num_gpu`, `main_gpu`, `num_thread`, `use_mmap` (changing them reloads the model) and `keep_alive`
+(holds memory) – are set by the deployment defaults. A request may only repeat their effective value (shown as
+`const` in the schema); any other value is `400 invalid_option`. An installer can let callers change one per
+request by setting `"adjustable": true` in the deployment limits, e.g.
+`"limits": {"num_ctx": {"max": 16384, "adjustable": true}}` (deploy dialog: *Limits → Per request*). Adjustable
+values must stay within min/max; an adjustable `num_ctx` is additionally capped by a node-derived ceiling
+((node memory budget − model RAM requirement) / 128 KiB per token, at least 2048), and `keep_alive` can never be
+negative ("forever") in a request. Catalog templates cannot mark options adjustable. On `/v1` the usual OpenAI fields map to these options (`max_tokens` →
 `num_predict`, `response_format` → `format`, `reasoning_effort` → `think`, ...), plus an `options` object.
 
 OCR: the template's fixed prompt (e.g. GLM-OCR `Text Recognition:`) is sent as the **user** message text with the
@@ -96,15 +117,17 @@ PDF input is not supported in v1 (render pages to PNG/JPEG first).
   and `timings`, or `{"error", "code"}`.
 - Closing the connection cancels generation on the node. Reverse proxies must not buffer (`X-Accel-Buffering: no` is
   set; Caddy: `flush_interval -1`).
-- `GET /api/v1/events` (session): SSE `deployment` (full deployment object), `deployment.deleted`, `node`,
-  `node.deleted`, `catalog`, `hello`; `: ping` every 15 s.
+- `GET /api/v1/events` (session or manage key): SSE `deployment` (deployment object as the caller sees it),
+  `deployment.deleted`, `node`, `node.deleted`, `catalog`, `hello`; `: ping` every 15 s. The credential is
+  re-validated on every ping and the stream closes as soon as access is revoked (logout, password change, role
+  change, user disabled/deleted, key deleted/expired). At most 8 concurrent streams per user (`429`).
 
 ## MCP
 
 `/mcp/{slug}` exposes one model's tools (`chat`, `complete`, `embed`, `similarity`, `ocr`, `transcribe` according
 to its capabilities); `/mcp` exposes the same tools with a `model` argument plus `list_models`. Stateless Streamable
 HTTP served by the official Go SDK (protocol 2026-07-28 and older versions). Each tool's `options` property carries
-the adjustable options. Binary inputs are base64 (cap: setting `max_binary_input_bytes`, default 20 MiB); `url`
+the adjustable options. Binary inputs are base64 (cap: setting `max_binary_input_bytes`, default 10 MiB); `url`
 inputs exist only when an admin enables `allow_url_fetch` (https, public addresses only). Foreign `Origin` → 403.
 
 Client configuration example:
@@ -117,7 +140,8 @@ Client configuration example:
 ## Configuration
 
 The dashboard is configured only through environment variables; runtime settings (custom models, URL fetch,
-binary size cap, default rate limit) are edited by admins in the UI (`/api/v1/settings`).
+binary size cap, default rate and concurrency limits) are edited by admins in the UI (`/api/v1/settings`,
+interactive session only).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -129,14 +153,15 @@ binary size cap, default rate limit) are edited by admins in the UI (`/api/v1/se
 | `MODELBOX_PUBLIC_HOSTS` | – | Extra DNS names / IPs (comma-separated) for the gRPC server certificate (identity is checked by CA + CN/URI, hosts are informational). |
 | `MODELBOX_DATA_DIR` | `/data` | Persistent data; the CA lives in `<data>/pki` (`ca.pem`, `ca-key.pem`, 0600). **Back it up**: losing it requires re-enrolling all nodes. |
 | `MODELBOX_ADMIN_EMAIL` | `admin@localhost` | First admin (only when no user exists). |
-| `MODELBOX_ADMIN_PASSWORD` | – | First admin password (≥ 12 chars). If empty, a random password is printed once to stderr and must be changed at first login. |
-| `MODELBOX_TRUSTED_PROXIES` | – | CIDRs/IPs whose `X-Forwarded-For` is trusted (client IP for rate limiting and audit). |
+| `MODELBOX_ADMIN_PASSWORD` | – | First admin password (≥ 12 chars), only used on the first start: remove it from the environment afterwards. If empty, a random password is printed once to stderr. Either way it must be changed at first login (see next row). |
+| `MODELBOX_ADMIN_PASSWORD_MUST_CHANGE` | `true` | `false` lets a password from `MODELBOX_ADMIN_PASSWORD` be used without a forced change (automation). Generated passwords must always be changed. |
+| `MODELBOX_TRUSTED_PROXIES` | – | IPs (or CIDRs) whose `X-Forwarded-For` is trusted (client IP for rate limiting and audit). Trust only your reverse proxy's own address (`/32`); a wider range also trusts every other host in it, e.g. the Docker bridge gateway through which published ports are forwarded (the dashboard logs a warning). |
 | `MODELBOX_CATALOG_URLS` | – | Extra catalog.json sources (https, comma-separated, later override earlier; validated like the embedded catalog; last good copy kept). |
-| `MODELBOX_COOKIE_SECURE` | `auto` | `auto` (Secure if the public URL is https), `true`, `false`. |
+| `MODELBOX_COOKIE_SECURE` | `auto` | `auto` (Secure if the public URL is https), `true`, `false`. With an `http://` public URL cookies and API keys travel unencrypted: only acceptable on localhost (the dashboard logs a warning). |
 | `MODELBOX_SESSION_IDLE` | `24h` | Session idle timeout. |
 | `MODELBOX_SESSION_MAX_AGE` | `336h` | Absolute session lifetime. |
 | `MODELBOX_MAX_BODY_BYTES` | `1M` | Management request body limit. |
-| `MODELBOX_MAX_INFERENCE_BODY_BYTES` | `32M` | JSON inference body limit (base64 images); also the MCP request limit. |
+| `MODELBOX_MAX_INFERENCE_BODY_BYTES` | `16M` | JSON inference body limit (base64 images); also the MCP request limit. Requests are decoded in memory (≈ 3× the body size transiently): keep `mem_limit` of the dashboard ≥ concurrent large requests × 3 × this value. |
 | `MODELBOX_MAX_UPLOAD_BYTES` | `100M` | Multipart upload limit (audio). |
 | `MODELBOX_INFERENCE_TIMEOUT` | `10m` | Maximum duration of one inference request. |
 | `MODELBOX_BOOTSTRAP_ENROLL_TOKEN` | – | Pre-shared secret (32 random bytes, unpadded base64url, 43 chars) registered once as a single-use, 24 h enrollment token for a co-located node (all-in-one compose). |
@@ -149,13 +174,19 @@ Sizes accept `K`/`M`/`G` (binary) suffixes, durations Go syntax (`90s`, `12h`).
 
 ## Operational notes
 
-- Single instance: login/key rate limits, node sessions and the SSE broker are in memory.
+- Single instance: login/key rate and concurrency limits, node sessions and the SSE broker are in memory.
+- The HTTP server has no global read/write timeout (responses stream for minutes); headers must arrive within
+  10 s and bodies within the per-route deadlines above. Limit concurrent connections per client at the reverse
+  proxy if you expect hostile clients.
 - The dashboard re-issues its gRPC server and inference client certificates at start and daily (1-year validity);
   node certificates (90 days) renew automatically over the control stream; the previous node certificate stays
   valid for 10 minutes after a renewal.
-- Revocation (`POST /api/v1/nodes/{id}/revoke`) disconnects the node immediately and is enforced on every
-  inference request (certificate serial of the serving connection vs. database). Re-enroll a revoked node with an
-  enrollment token created with its `node_id` (keeps its deployments).
+- Revocation (`POST /api/v1/nodes/{id}/revoke`) disconnects the node immediately, is re-checked on every control
+  stream ping (30 s) and enforced on every inference request (certificate serial of the serving connection vs.
+  database). Re-enroll a revoked node with an enrollment token created with its `node_id` (keeps its deployments).
+- A node's `advertise_url` is fixed at enrollment: a Hello with a different URL is rejected (`FailedPrecondition`,
+  audit `node.advertise_url_rejected`). To move a node, re-enroll it with a token bound to its `node_id`.
+- Node certificates are renewed only within 30 days (+1 day slack) of expiry and at most once per hour.
 - Usage is aggregated in memory and flushed every 30 s (and at shutdown) to hourly rows.
 - `modelbox-dashboard healthcheck` probes `/healthz` (database ping) for container health checks;
   `modelbox-dashboard version` prints the version.

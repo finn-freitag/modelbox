@@ -59,8 +59,8 @@ Do not add other deps without strong reason.
   default: detected IP). Rationale: zero-copy streaming, real HTTP semantics, no multiplexing over control stream.
   (Future: tunnel over control stream for NAT'd nodes — out of scope v1, document it.)
 - Node proxy path format: `/d/{driver}/{upstream path}`. Only allowlisted upstream paths per driver are
-  forwarded (ollama: `/api/chat`, `/api/generate`, `/api/embed`, `/api/show`, `/v1/chat/completions`,
-  `/v1/completions`, `/v1/embeddings`; whispercpp: `/inference`). Model management endpoints (pull/delete/load)
+  forwarded (ollama: `/api/chat`, `/api/generate`, `/api/embed` – exactly what the gateway calls; whispercpp:
+  `/inference`). Model management endpoints (pull/delete/load)
   are NEVER reachable through the proxy — only the agent itself calls them, on control-plane commands.
   Request body limit configurable (default 64 MiB), per-request timeout, client disconnect cancels upstream.
 - Driver containers (ollama, whisper) live on an internal docker network with the agent; no published ports,
@@ -78,7 +78,8 @@ Do not add other deps without strong reason.
   (`UPDATE enroll_tokens SET used_at=now() WHERE hash=$1 AND used_at IS NULL AND expires_at>now() RETURNING ...`),
   creates node row, signs cert (CN=node UUID, 90-day validity, ExtKeyUsage client+server, SAN from CSR validated
   against advertised host). Agent stores key/cert/ca in its data dir (0600).
-- Automatic renewal over the control stream when <30 days remain (RenewRequest with new CSR).
+- Automatic renewal over the control stream when <30 days remain (RenewRequest with new CSR). As built the dashboard
+  refuses renewals of certificates with more than 31 days left and more than one renewal per hour.
 - Revocation: current cert serial stored per node and checked on every connect AND on every inference call
   (dashboard side) — "revoke/re-enroll" disconnects immediately.
 
@@ -94,7 +95,12 @@ Implementation notes (as built in `internal/pki`):
 - Token fingerprint and secret are unpadded base64url; the stored token hash is lowercase hex sha256 of the secret string
   (`pki.TokenHash`, also usable for API keys/sessions). Revocation compares `pki.SerialString(serial)` (lowercase hex).
 - gRPC server uses `VerifyClientCertIfGiven`: a presented cert must chain to the CA and be a node identity (handshake fails
-  otherwise); every Control RPC calls `pki.NodeIdentityFromState` and rejects `ErrNoClientCert` and revoked serials.
+  otherwise); every Control RPC calls `pki.NodeIdentityFromState` and rejects `ErrNoClientCert` and revoked serials. The
+  serial is checked again right after the session is registered (closes the race with a concurrent revoke) and on every
+  ping tick; `RevokeNode` closes the session.
+- The node's `advertise_url` is fixed at enrollment (validated: https, host[:port], nothing else). A Hello with a
+  different URL is rejected with `FailedPrecondition` (audited once per value); moving a node = re-enrollment with a
+  token bound to its `node_id`.
 
 ## 3. gRPC protocol (internal/proto/modelbox/v1/node.proto)
 
@@ -110,6 +116,11 @@ DashboardMessage oneof: `Welcome{revision, limits, deployments[]}`, `Apply{revis
 
 `Deployment{id, driver, model_ref (driver-specific, e.g. "gemma4:e4b" or whisper file spec {url, sha256, filename}), load_params (map / struct: num_ctx, num_gpu, keep_alive, ...)}`.
 `Limits{max_ram_bytes, max_vram_bytes, max_disk_bytes, max_loaded_models, num_parallel, cpu_threads}`.
+
+Dashboard input bounds (as built): agent messages ≤ 1 MiB, ≤ 20 messages/s per stream (burst 200, then the stream is
+dropped), ≤ 16 GPUs and non-negative byte counts ≤ 1 PiB stored, strings truncated at UTF-8 boundaries.
+`Hello.last_revision` ahead of the stored revision is applied with one `UPDATE ... SET revision = GREATEST(revision, $2)+1`;
+values beyond `MaxInt64` or more than 1,000,000 ahead are ignored (the Welcome is authoritative for the agent).
 
 As built (see comments in `node.proto`): `EnrollRequest{token (full), csr (DER), advertise_url, hostname, agent_version}` →
 `EnrollResponse{node_id, certificate, ca_certificate}` (DER). Additions to the list above: `Hello.ceilings` (node.yaml hard
@@ -170,14 +181,22 @@ whisper tiny/base/small/medium/large-v3-turbo (+ .en variants where sensible). O
 As built (`internal/catalog`, `internal/catalog/options`):
 - Sizes use binary units (`512M`, `6G`, `1.5GiB`, plain integers = bytes). In catalog.json/API the requirement fields are
   `ram_bytes`, `vram_bytes`, `disk_bytes` (integers), `prefers_gpu`.
-- `limits.<option>` supports `min`, `max` (numeric options; durations in seconds) and `fixed: true` (callers may not change
-  the default). whisper filenames must be a single path element ending in `.bin`/`.gguf`. Download URLs: https, exact host
+- `limits.<option>` supports `min`, `max` (numeric options; durations in seconds), `fixed: true` (callers may not change
+  the default) and – in deployment limits only – `adjustable: true` for deployment-level options (below). whisper filenames must be a single path element ending in `.bin`/`.gguf`. Download URLs: https, exact host
   in the allowlist, no credentials/port/query/fragment. File name of a template must equal `<id>.yaml`.
 - Option merge (`options.MergeOptions`): unknown options/types are rejected in every layer; **request** values outside
   effective bounds (schema ∩ deployment limits ∩ node ceilings) are rejected (400), inherited **defaults** are clamped.
   Sentinels meaning "unlimited/auto" (`num_predict` -1/-2, `num_thread` 0, `num_gpu` -1, negative `keep_alive`) are
   rejected/clamped when a limit sets a max; a known backend default violating a bound is injected clamped (e.g. node
   ceiling `num_thread ≤ 4` → `num_thread: 4`). Deployment defaults are validated strictly with `options.ValidateDefaults`.
+- **Deployment-level options** (`Spec.DeploymentLevel`: all load-time options – `num_ctx`, `num_batch`, `num_gpu`,
+  `main_gpu`, `num_thread`, `use_mmap` – and `keep_alive`) affect every user of a deployment (model reloads, memory). A
+  request may only repeat their effective value unless the deployment limits mark them `adjustable` (templates may
+  not); then min/max apply plus request-only ceilings (`options.MergeRequest`: `core.RequestCeilings` caps `num_ctx` at
+  (node RAM+VRAM budget − model RAM requirement) / 128 KiB, min 2048), and `keep_alive` is never negative. Schemas:
+  `options.JSONSchema` (deployment defaults; deployment-level options carry `x-modelbox-deployment-level`) and
+  `options.RequestSchema` (per request: non-adjustable deployment-level options are `const`, adjustable ones carry
+  `x-modelbox-adjustable`), used by the model schema endpoint and MCP tools.
 
 ## 6. Dashboard: users, roles, keys
 
@@ -218,6 +237,8 @@ Each deployment has a URL-safe unique **slug** (e.g. `gemma4-e4b` or user-chosen
    think, format...; whisper: language, translate, temperature, beam_size, best_of, prompt, response_format, word timestamps...).
    Merge order: template defaults → deployment defaults → request options, then clamp/reject by deployment limits
    (and a server-side denylist e.g. `num_thread` > node limit). Unknown options rejected with 400 listing allowed ones.
+   As built, deployment-level options (load-time options, `keep_alive`) are only adjustable per request where the
+   deployment allows it (§5 as-built notes).
    `GET .../schema` returns a JSON Schema of allowed options with defaults & bounds (used by UI and docs).
 3. **MCP** (go-sdk, Streamable HTTP, stateless where supported): `/mcp/{slug}` exposes tools for that one model
    (chat, complete, embed, similarity, ocr, transcribe — per capability; tool input schemas include the adjustable options).
@@ -256,7 +277,22 @@ As built (dashboard: `internal/dashboard/...`, `cmd/modelbox-dashboard`; details
   the first whisper deployment could never be scheduled.
 - **OCR**: images only (PNG/JPEG/WebP via base64 or multipart); no PDF input in v1 — render pages to images first.
 - **SSE** (`GET /api/v1/events`): per-subscriber visibility and payload (deployment events carry the subscriber's
-  `can_edit`).
+  `can_edit`; plain users get the reduced view). The credential is re-validated on every keep-alive (15 s, without
+  extending the session) and the fresh principal is used for visibility; core closes streams on logout, password
+  change/reset, role change, user disable/delete and key deletion (`events.Broker.Close`). ≤ 8 streams per user.
+- **Deployment views for plain users** (REST and SSE): no `node_id`/`node_name`, no creator, `grants` only contains the
+  caller's own id.
+- **Session-only administration**: API keys (even admin `manage` keys) cannot create users, change roles, set
+  passwords, re-enable users, change settings, create keys or change passwords (`403`, `details.session_required`).
+- **Password changes**: own change ends other sessions, keeps the current one and API keys; an admin reset ends all
+  sessions, deletes the user's API keys and sets `must_change_password`. The bootstrap admin must change the
+  password at first login also when it came from `MODELBOX_ADMIN_PASSWORD` (`MODELBOX_ADMIN_PASSWORD_MUST_CHANGE`).
+- **Limits**: login limiter per client (IPv6 /64) and account in separate bounded tables (eviction: expired, then
+  unlocked, then oldest; never a full reset); request body read deadlines (`httpx.BodyDeadline`: 30 s management/login,
+  2 min JSON inference/MCP, 10 min multipart), lifted once the body is read; per-key (sessions: per-user) rate limit
+  (setting `default_rate_limit_per_minute`, default 120) and concurrency limit (`default_concurrency_per_key`,
+  default 4) on inference and MCP tool calls. `last_used_at` is recorded for every authenticated key use (batched,
+  at most one write per key and minute).
 - **Unsupported on `/v1`** (400 unless noted): `n` > 1, `logit_bias`, `tool_choice` objects / `"required"`, remote image
   URLs (send data URLs), token-array or array prompts (`/v1/completions` takes one string, `/v1/embeddings` strings only),
   `/v1/responses`, assistants, files, batches, images, moderations, audio speech (not routed). Unknown request fields
@@ -333,6 +369,11 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
 
 - `deploy/dashboard/docker-compose.yml`: `dashboard` (image `ghcr.io/finn-freitag/modelbox-dashboard`), `postgres:17-alpine`
   (internal network, healthcheck, password from `.env`), optional `caddy` profile for automatic HTTPS. Ports: 8080 (or 443 via caddy), 7443.
+  As built: 8080 is published on `127.0.0.1` by default (`MODELBOX_HTTP_BIND`); Caddy has the fixed address
+  `172.30.81.10` on the `web` network (dynamic addresses come from `172.30.81.128/25`) and `MODELBOX_TRUSTED_PROXIES`
+  defaults to exactly that `/32` (the bridge gateway, through which published ports are forwarded, is not trusted).
+  The root all-in-one compose also publishes 8080 on `127.0.0.1` only (plain HTTP quickstart). Third-party images are
+  pinned by tag and digest.
 - `deploy/node/docker-compose.yml`: `node` (image `ghcr.io/finn-freitag/modelbox-node`), `ollama` (pinned `ollama/ollama:<tag>`,
   `OLLAMA_NO_CLOUD=1`, volume for models, `mem_limit`), `whisper` (pinned ghcr.io/ggml-org/whisper.cpp tag by commit). Port 7444 only.
   Overlays: `docker-compose.nvidia.yml` (deploy.resources.reservations.devices nvidia + cuda image tags), `docker-compose.amd.yml`
@@ -343,9 +384,10 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
   build & push images to ghcr on tags/main (latest/semver/sha), CodeQL optional.
   As built: `.github/workflows/ci.yml` (make lint, vet with integration tag, `go test -race`, integration tests against a
   postgres service, govulncheck, web lint/typecheck/test/build on Node 22, docker build + smoke run of both images),
-  `release.yml` (buildx linux/amd64+arm64 → `ghcr.io/finn-freitag/modelbox-{dashboard,node}`, tags `latest` on main,
-  `X.Y.Z`/`X.Y` on `v*` tags, `sha-<short>`; provenance + SBOM; `packages: write` only in that job), `e2e.yml`
-  (manual + nightly `scripts/e2e.sh`), Dependabot for gomod, npm, docker, docker-compose, github-actions. All actions
+  `release.yml` (buildx linux/amd64+arm64 → `ghcr.io/finn-freitag/modelbox-{dashboard,node}`, tags `X.Y.Z`/`X.Y` on
+  `v*` tags plus `latest` when the tag is the newest `vX.Y.Z` release, `edge` on main, `sha-<short>` always;
+  provenance + SBOM; `packages: write` only in that job), `e2e.yml` (manual + nightly `scripts/e2e.sh`; random admin
+  password, secrets masked and scrubbed from the uploaded log), Dependabot for gomod, npm, docker, docker-compose, github-actions. All actions
   pinned to commit SHAs.
 
 ## 11. Security requirements (non-negotiable)

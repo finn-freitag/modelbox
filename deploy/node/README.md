@@ -33,7 +33,7 @@ ceilings `MODELBOX_NODE_LIMITS_*`, Ollama settings, memory limits, GPU group ids
 |---|---|
 | `MODELBOX_NODE_DASHBOARD` | Dashboard control endpoint `host:port` (port defaults to 7443). |
 | `MODELBOX_NODE_ENROLL_TOKEN` | Enrollment token, used on the first start only. Credentials are kept in the `node-data` volume afterwards. Putting a **different** token here re-enrolls the node with a new identity. |
-| `MODELBOX_NODE_ADVERTISE_URL` | URL the dashboard uses to reach this node, `https://<LAN IP or DNS name>:7444`. Must match `MODELBOX_NODE_PORT` (default 7444). |
+| `MODELBOX_NODE_ADVERTISE_URL` | URL the dashboard uses to reach this node, `https://<LAN IP or DNS name>:7444`. Must match `MODELBOX_NODE_PORT` (default 7444). Fixed at enrollment: to change it later, create an enrollment token bound to this node (**Nodes → Re-enroll**, keeps its deployments), set the new URL and token, and restart the node; the dashboard rejects a changed URL otherwise. Prefer a stable DNS name or static IP. |
 
 ## Files
 
