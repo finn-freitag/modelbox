@@ -437,6 +437,21 @@ func (c *Core) CreateAPIKey(ctx context.Context, a Actor, in APIKeyInput) (*stor
 	if r := in.RateLimitPerMinute; r != nil && (*r < 1 || *r > 100000) {
 		return nil, "", apierr.New(apierr.Validation, "rate_limit_per_minute must be between 1 and 100000")
 	}
+	set := c.Settings()
+	isAdmin := a.P.Role.AtLeast(authz.RoleAdmin)
+	// Non-admins may only tighten the admin's default rate limit (L8).
+	if def := set.DefaultRateLimitPerMinute; !isAdmin && def > 0 && in.RateLimitPerMinute != nil && *in.RateLimitPerMinute > def {
+		return nil, "", apierr.New(apierr.Validation, "rate_limit_per_minute may not exceed the default of %d requests per minute", def)
+	}
+	if max := set.MaxAPIKeysPerUser; !isAdmin && max > 0 {
+		n, err := c.Store.Q().CountUserAPIKeys(ctx, a.P.UserID)
+		if err != nil {
+			return nil, "", err
+		}
+		if n >= max {
+			return nil, "", apierr.New(apierr.Conflict, "you already have %d API keys (maximum %d); delete unused keys first", n, max)
+		}
+	}
 	if len(in.DeploymentIDs) > 1000 {
 		return nil, "", apierr.New(apierr.Validation, "too many deployment ids")
 	}

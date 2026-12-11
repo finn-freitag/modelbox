@@ -229,6 +229,12 @@ func (q *Q) DeleteAPIKey(ctx context.Context, id string) error {
 	return notFoundIfZero(q.q.Exec(ctx, `DELETE FROM api_keys WHERE id = $1`, id))
 }
 
+// CountUserAPIKeys returns the number of keys a user owns.
+func (q *Q) CountUserAPIKeys(ctx context.Context, userID string) (int, error) {
+	var n int
+	return n, mapErr(q.q.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE user_id = $1`, userID).Scan(&n))
+}
+
 // DeleteUserAPIKeys deletes all keys of a user and returns their ids.
 func (q *Q) DeleteUserAPIKeys(ctx context.Context, userID string) ([]string, error) {
 	rows, err := q.q.Query(ctx, `DELETE FROM api_keys WHERE user_id = $1 RETURNING id::text`, userID)

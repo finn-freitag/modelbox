@@ -88,29 +88,38 @@ func (g *Gateway) RateLimit(p *authz.Principal, keyLimit *int) error {
 	return nil
 }
 
-// Acquire takes one of the principal's concurrent inference slots
-// (setting default_concurrency_per_key; web sessions per user). The returned
+// Acquire takes one of the principal's concurrent inference slots: per key
+// (setting default_concurrency_per_key; web sessions per user) and per user
+// across all keys and sessions (max_concurrency_per_user). The returned
 // release must be called when the request ends.
 func (g *Gateway) Acquire(p *authz.Principal) (release func(), err error) {
-	limit := g.Core.Settings().DefaultConcurrencyPerKey
-	if limit <= 0 {
-		return func() {}, nil
+	set := g.Core.Settings()
+	type slot struct {
+		key   string
+		limit int
+		what  string
 	}
-	k := limitKey(p)
+	slots := []slot{{limitKey(p), set.DefaultConcurrencyPerKey, "per key"}, {"total:" + p.UserID, set.MaxConcurrencyPerUser, "per user"}}
 	g.inflightMu.Lock()
 	defer g.inflightMu.Unlock()
-	if g.inflight[k] >= limit {
-		e := apierr.New(apierr.RateLimited, "too many concurrent requests (limit %d per key)", limit)
-		e.RetryAfter = 1
-		return nil, e
+	for _, s := range slots {
+		if s.limit > 0 && g.inflight[s.key] >= s.limit {
+			e := apierr.New(apierr.RateLimited, "too many concurrent requests (limit %d %s)", s.limit, s.what)
+			e.RetryAfter = 1
+			return nil, e
+		}
 	}
-	g.inflight[k]++
+	for _, s := range slots {
+		g.inflight[s.key]++
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			g.inflightMu.Lock()
-			if g.inflight[k]--; g.inflight[k] <= 0 {
-				delete(g.inflight, k)
+			for _, s := range slots {
+				if g.inflight[s.key]--; g.inflight[s.key] <= 0 {
+					delete(g.inflight, s.key)
+				}
 			}
 			g.inflightMu.Unlock()
 		})

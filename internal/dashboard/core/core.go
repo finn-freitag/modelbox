@@ -173,6 +173,12 @@ func (c *Core) UpdateSettings(ctx context.Context, a Actor, s store.Settings) (s
 	if s.DefaultConcurrencyPerKey < 0 || s.DefaultConcurrencyPerKey > 1000 {
 		return s, apierr.New(apierr.Validation, "default_concurrency_per_key must be between 0 and 1000")
 	}
+	if s.MaxConcurrencyPerUser < 0 || s.MaxConcurrencyPerUser > 10000 {
+		return s, apierr.New(apierr.Validation, "max_concurrency_per_user must be between 0 and 10000")
+	}
+	if s.MaxAPIKeysPerUser < 0 || s.MaxAPIKeysPerUser > 10000 {
+		return s, apierr.New(apierr.Validation, "max_api_keys_per_user must be between 0 and 10000")
+	}
 	if err := c.Store.Q().PutSettings(ctx, s); err != nil {
 		return s, err
 	}

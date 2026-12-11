@@ -252,13 +252,19 @@ type Settings struct {
 	// DefaultConcurrencyPerKey caps concurrent inference requests per API key
 	// (web sessions: per user); 0 = unlimited.
 	DefaultConcurrencyPerKey int `json:"default_concurrency_per_key"`
+	// MaxConcurrencyPerUser caps concurrent inference requests of all keys
+	// and sessions of one user together; 0 = unlimited.
+	MaxConcurrencyPerUser int `json:"max_concurrency_per_user"`
+	// MaxAPIKeysPerUser caps the number of API keys a non-admin user may
+	// own; 0 = unlimited.
+	MaxAPIKeysPerUser int `json:"max_api_keys_per_user"`
 }
 
 // DefaultSettings are used until an admin saves settings (and for fields
 // missing from saved settings).
 func DefaultSettings() Settings {
 	return Settings{AllowCustomModels: false, AllowURLFetch: false, MaxBinaryInputBytes: 10 << 20,
-		DefaultRateLimitPerMinute: 120, DefaultConcurrencyPerKey: 4}
+		DefaultRateLimitPerMinute: 120, DefaultConcurrencyPerKey: 4, MaxConcurrencyPerUser: 8, MaxAPIKeysPerUser: 20}
 }
 
 // TruncateUTF8 returns s (made valid UTF-8) cut to at most n bytes at a rune

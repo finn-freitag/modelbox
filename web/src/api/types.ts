@@ -366,6 +366,8 @@ export interface Settings {
   max_binary_input_bytes: number
   default_rate_limit_per_minute: number
   default_concurrency_per_key: number
+  max_concurrency_per_user: number
+  max_api_keys_per_user: number
 }
 
 export interface AuditEntry {

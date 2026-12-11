@@ -187,6 +187,8 @@ export const settings: Settings = {
   max_binary_input_bytes: 10 * MiB,
   default_rate_limit_per_minute: 120,
   default_concurrency_per_key: 4,
+  max_concurrency_per_user: 8,
+  max_api_keys_per_user: 20,
 }
 
 export const audit: AuditEntry[] = (() => {
