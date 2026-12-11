@@ -134,9 +134,18 @@ const (
 // BodyDeadline limits how long reading r's body may take: a client that
 // trickles its body is cut off after d. The deadline is cleared when the body
 // returns EOF or an error, or is closed, so streaming responses and slow
-// handlers are not affected. Requests without a body are left alone.
+// handlers are not affected. Requests without a body are left alone. Calling
+// it again on the same request moves the deadline (handlers extend the
+// global default set before routing).
 func BodyDeadline(w http.ResponseWriter, r *http.Request, d time.Duration) {
 	if r.Body == nil || r.Body == http.NoBody || (r.ContentLength == 0 && len(r.TransferEncoding) == 0) {
+		return
+	}
+	if db, ok := r.Body.(*deadlineBody); ok {
+		// Already limited (e.g. the global default): move the deadline.
+		if !db.done {
+			_ = db.rc.SetReadDeadline(time.Now().Add(d))
+		}
 		return
 	}
 	rc := http.NewResponseController(w)

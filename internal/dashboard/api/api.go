@@ -42,6 +42,9 @@ type API struct {
 	logins *auth.LoginLimiter
 	mux    *http.ServeMux
 	routes []Route
+	// BodyTimeout is the default request body read deadline applied to
+	// every request before routing (default httpx.ManagementBodyTimeout).
+	BodyTimeout time.Duration
 	// KeepAlive is the SSE keep-alive and credential re-validation interval
 	// of GET /api/v1/events (default 15s).
 	KeepAlive time.Duration
@@ -93,6 +96,16 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, nil, apierr.New(apierr.Internal, "internal error"))
 		}
 	}()
+	// Default body read deadline for every request with a body, before any
+	// routing or authentication (L2): requests rejected early (401/403/404/
+	// 405/CSRF, MCP auth failures) are drained by net/http after the handler
+	// returns, and a trickling client must not hold the connection. Handlers
+	// extend it (e.g. uploads).
+	bt := a.BodyTimeout
+	if bt <= 0 {
+		bt = httpx.ManagementBodyTimeout
+	}
+	httpx.BodyDeadline(w, r, bt)
 	start := time.Now()
 	sw := &statusWriter{ResponseWriter: w}
 	a.mux.ServeHTTP(sw, r)
