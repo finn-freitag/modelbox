@@ -2,8 +2,8 @@
 
 Self-hosted local AI models for office tools and assistants. A **dashboard** (unified API gateway, MCP
 endpoint, web UI, scheduler) manages **nodes** that run models through **AI drivers** (Ollama,
-whisper.cpp). Sibling project of TossBox — reuse its proven patterns (see `docs/research/tossbox.md`),
-fix its weaknesses (section 7 there). Driver/model facts: `docs/research/drivers.md`.
+whisper.cpp). modelbox follows a dashboard / node-agent architecture: a central dashboard holds the desired
+state, node agents dial out to it and reconcile. Driver/model facts: `docs/research/drivers.md`.
 
 This document is the **contract** between components. If you must deviate, update this file in the same change.
 
@@ -47,7 +47,7 @@ Do not add other deps without strong reason.
                                                   └──▶ whisper:8080      (internal docker net only)
 ```
 
-- **Control plane**: TossBox model. Node dials `dashboard:7443`, bidi gRPC stream, mTLS. Dashboard holds
+- **Control plane**: dashboard / node-agent model. Node dials `dashboard:7443`, bidi gRPC stream, mTLS. Dashboard holds
   desired state (deployments per node), agent holds actual state. Hello → Welcome(full desired list, revision)
   → incremental Apply/Remove with monotonic revision. Agent reports DeploymentStatus (incl. pull progress)
   and Heartbeat (every 15s: resource usage, loaded models, driver health). Ping 30s, offline after 60s.
