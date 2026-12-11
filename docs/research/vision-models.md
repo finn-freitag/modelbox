@@ -1,6 +1,6 @@
 # modelbox – vision model research (OCR, documents, SVG, VLMs, detection)
 
-Status: research only, checked on **2026-12-11**. Nothing here has been turned into a template yet. The
+Status: research only, checked on **2026-12-11**. Tier A (qwen3-vl, qwen3.5, ministral-3, granite3.2-vision, minicpm-v4.6) was added to the catalog on 2026-12-11; everything else is still research only. The
 template rules in `templates/README.md` still apply: verify the facts again right before writing a YAML file.
 
 Sources: the Hugging Face API (`/api/models/<id>`: license, parameter count, dates and downloads), model cards,
