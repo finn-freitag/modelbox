@@ -33,6 +33,11 @@ func (c *Core) CreateEnrollToken(ctx context.Context, a Actor, in EnrollTokenInp
 	if !a.P.Can(authz.PermNodesManage) {
 		return nil, "", forbidden()
 	}
+	if a.P.ViaKey() {
+		// A leaked manage key must not be able to enroll (or re-enroll) a
+		// rogue node that then receives deployments and prompts.
+		return nil, "", sessionRequired("creating enrollment tokens")
+	}
 	ttl := in.ExpiresInSeconds
 	if ttl == 0 {
 		ttl = 86400

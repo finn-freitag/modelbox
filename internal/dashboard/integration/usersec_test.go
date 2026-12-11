@@ -246,6 +246,8 @@ func TestManageKeyCannotEscalate(t *testing.T) {
 		{"PUT", "/api/v1/settings", map[string]any{"allow_custom_models": true, "allow_url_fetch": true, "max_binary_input_bytes": 1 << 20}},
 		{"POST", "/api/v1/api-keys", map[string]any{"name": "x", "scopes": []string{"inference"}, "all_models": true}},
 		{"POST", "/api/v1/auth/change-password", map[string]string{"current_password": adminPassword, "new_password": "evil password 123"}},
+		{"POST", "/api/v1/enroll-tokens", map[string]any{"name": "rogue"}},
+		{"POST", "/api/v1/enroll-tokens", map[string]any{"name": "re-enroll", "node_id": uid}},
 	} {
 		if st, b, _ := k.do(c.method, c.path, c.body); st != 403 {
 			t.Errorf("%s %s via manage key: %d %v", c.method, c.path, st, b)
