@@ -19,6 +19,8 @@
 #   E2E_WORK      work directory (default: a new temp dir); holds .env, cookies, results
 #
 # Needs: bash, curl, jq, docker compose v2; ffmpeg optional (synthetic audio fallback).
+# Secrets (admin password, API keys, ...) are random per run, masked in GitHub
+# Actions logs (::add-mask::) and scrubbed from compose.log.
 # Downloads: smollm2:135m (~270 MB), all-minilm:22m (~46 MB), ggml-tiny.en-q5_1 (~32 MB)
 # and whisper.cpp's samples/jfk.wav (pinned commit, sha256-verified).
 # The run is idempotent: an existing stack of the same project is removed first.
@@ -111,10 +113,23 @@ wait_for() {
 	echo "  $what after $((SECONDS - start))s"
 }
 
+# secret VALUE: remember a generated secret; masked in GitHub Actions output
+# and removed from compose.log.
+SECRETS=()
+secret() {
+	[[ -n "$1" ]] || return 0
+	SECRETS+=("$1")
+	if [[ "${GITHUB_ACTIONS:-}" == true ]]; then echo "::add-mask::$1"; fi
+}
+
 cleanup() {
 	local rc=$?
 	if [[ "$rc" != 0 || "$FAIL" != 0 ]]; then
 		compose logs --no-color --tail 300 >"$WORK/compose.log" 2>&1 || true
+		for v in "${SECRETS[@]}"; do
+			# Literal replacement (secrets are base64url / base62: no sed metacharacters except -/_).
+			sed -i "s|$v|***|g" "$WORK/compose.log" 2>/dev/null || true
+		done
 		echo "compose logs: $WORK/compose.log"
 	fi
 	if [[ "$KEEP" == 1 ]]; then
@@ -142,11 +157,21 @@ docker compose version >/dev/null || die "docker compose v2 is required"
 log "stack ($PROJECT, $BASE, work dir $WORK)"
 rnd() { head -c "$1" /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'; }
 ADMIN_EMAIL=admin@example.com
+# An explicit random admin password: nothing secret ends up in the container
+# log (the CI uploads compose.log on failure). The dashboard still forces a
+# change at first login (MODELBOX_ADMIN_PASSWORD_MUST_CHANGE defaults to true).
+ADMIN_PW="e2e-init-$(rnd 18)"
+PG_PW=$(rnd 24)
+BOOT_TOKEN=$(rnd 32)
+secret "$ADMIN_PW"
+secret "$PG_PW"
+secret "$BOOT_TOKEN"
 cat >"$WORK/.env" <<ENV
-POSTGRES_PASSWORD=$(rnd 24)
-MODELBOX_BOOTSTRAP_ENROLL_TOKEN=$(rnd 32)
+POSTGRES_PASSWORD=$PG_PW
+MODELBOX_BOOTSTRAP_ENROLL_TOKEN=$BOOT_TOKEN
 MODELBOX_PUBLIC_URL=$BASE
 MODELBOX_ADMIN_EMAIL=$ADMIN_EMAIL
+MODELBOX_ADMIN_PASSWORD=$ADMIN_PW
 MODELBOX_HTTP_PORT=$PORT
 MODELBOX_GRPC_PORT=$GRPC_PORT
 MODELBOX_VERSION=$TAG
@@ -170,14 +195,10 @@ wait_for "dashboard healthy" 180 curl -fsS "$BASE/healthz"
 # ------------------------------------------------------------------ admin login
 
 log "admin bootstrap and forced password change"
-ADMIN_PW=""
-for _ in $(seq 1 30); do
-	ADMIN_PW=$(compose logs dashboard 2>&1 | sed -n 's/.*password: \([^ ]*\)$/\1/p' | tail -n 1 | tr -d '\r')
-	[[ -n "$ADMIN_PW" ]] && break
-	sleep 1
-done
-[[ -n "$ADMIN_PW" ]] || die "generated admin password not found in the dashboard log"
-ok "one-time admin password printed"
+wait_for "first admin created" 60 bash -c "${DOCKER:-docker} compose -p $PROJECT -f $ROOT/docker-compose.yml --env-file $WORK/.env logs dashboard 2>&1 | grep -q 'first admin created'"
+check "admin password not in the dashboard log" bash -c "! ${DOCKER:-docker} compose -p $PROJECT -f $ROOT/docker-compose.yml --env-file $WORK/.env logs dashboard 2>&1 | grep -qF -- '$ADMIN_PW'"
+check "no generated password printed" bash -c "! ${DOCKER:-docker} compose -p $PROJECT -f $ROOT/docker-compose.yml --env-file $WORK/.env logs dashboard 2>&1 | grep -q 'password: '"
+check "plain HTTP published on 127.0.0.1 only (M3/L10)" bash -c "${DOCKER:-docker} compose -p $PROJECT -f $ROOT/docker-compose.yml --env-file $WORK/.env port dashboard 8080 | grep -qx '127.0.0.1:$PORT'"
 
 STATUS=$(curl -sS -o "$WORK/body" -w '%{http_code}' -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
 	--data-binary "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PW\"}")
@@ -190,6 +211,7 @@ check "must_change_password set" jq -e '.must_change_password == true' "$WORK/bo
 mgmt GET /api/v1/deployments
 expect "management blocked until password change" 403
 NEW_PW="e2e-$(rnd 18)"
+secret "$NEW_PW"
 mgmt POST /api/v1/auth/change-password "{\"current_password\":\"$ADMIN_PW\",\"new_password\":\"$NEW_PW\"}"
 expect "change password" 204
 ADMIN_PW=$NEW_PW
@@ -245,16 +267,21 @@ log "API keys"
 mgmt POST /api/v1/api-keys '{"name":"e2e all","scopes":["inference","mcp"],"all_models":true}'
 expect "create key (all models)" 201
 KEY=$(jbody .secret)
+secret "$KEY"
 check "key format" grep -Eq '^mbx_[0-9A-Za-z]{43}$' <<<"$KEY"
 mgmt POST /api/v1/api-keys "{\"name\":\"e2e embed only\",\"scopes\":[\"inference\",\"mcp\"],\"deployment_ids\":[\"${DEP[all-minilm-22m]}\"]}"
 expect "create key (embeddings only)" 201
 KEY_EMB=$(jbody .secret)
+secret "$KEY_EMB"
 mgmt POST /api/v1/api-keys '{"name":"e2e mcp only","scopes":["mcp"],"all_models":true}'
 KEY_MCP=$(jbody .secret)
+secret "$KEY_MCP"
 mgmt POST /api/v1/api-keys '{"name":"e2e inference only","scopes":["inference"],"all_models":true}'
 KEY_INF=$(jbody .secret)
+secret "$KEY_INF"
 mgmt POST /api/v1/api-keys '{"name":"e2e revoked","scopes":["inference"],"all_models":true}'
 KEY_REV=$(jbody .secret)
+secret "$KEY_REV"
 KEY_REV_ID=$(jbody .api_key.id)
 
 # ------------------------------------------------------------------ OpenAI API
@@ -327,7 +354,7 @@ check "srt format" grep -q -- '-->' "$WORK/body"
 log "native API"
 keyreq "$KEY" GET /api/v1/models/smollm2-135m/schema
 expect "schema" 200
-NATIVE='{"messages":[{"role":"user","content":"Name a color."}],"options":{"num_ctx":1024,"temperature":0.8,"seed":42,"num_predict":16}}'
+NATIVE='{"messages":[{"role":"user","content":"Name a color."}],"options":{"temperature":0.8,"seed":42,"num_predict":16}}'
 keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat "$NATIVE"
 expect "native chat with options" 200
 A1=$(jbody .message.content)
@@ -335,7 +362,7 @@ keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat "$NATIVE"
 A2=$(jbody .message.content)
 check "seed makes output deterministic" test -n "$A1" -a "$A1" = "$A2"
 check "native usage + timings" jq -e '.usage.completion_tokens > 0 and .timings.total_ms > 0' "$WORK/body"
-keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat '{"messages":[{"role":"user","content":"x"}],"options":{"num_ctx":999999}}'
+keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat '{"messages":[{"role":"user","content":"x"}],"options":{"temperature":99}}'
 expect "option out of bounds" 400
 check "  code invalid_option" jq -e '.code == "invalid_option"' "$WORK/body"
 keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat '{"messages":[{"role":"user","content":"x"}],"options":{"bogus_option":1}}'
@@ -351,6 +378,33 @@ expect "native transcribe" 200
 STATUS=$(curl -sS -o "$WORK/body" -w '%{http_code}' --max-time 300 "$BASE/api/v1/models/whisper-tiny-en/transcribe" \
 	-H "Authorization: Bearer $KEY" -F "file=@$AUDIO;type=audio/wav" -F 'options={"language":"de"}')
 expect "fixed option (language) cannot be changed" 400
+
+log "deployment-level options (M4)"
+keyreq "$KEY" GET /api/v1/models/smollm2-135m/schema
+check "schema: num_ctx is set by the deployment (const)" jq -e '.properties.num_ctx.const == 2048 and .properties.num_ctx["x-modelbox-deployment-level"] == true' "$WORK/body"
+keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat '{"messages":[{"role":"user","content":"x"}],"options":{"num_ctx":1024,"num_predict":4}}'
+expect "load-time option per request rejected" 400
+check "  code invalid_option, option num_ctx" jq -e '.code == "invalid_option" and .details.option == "num_ctx"' "$WORK/body"
+keyreq "$KEY" POST /v1/chat/completions '{"model":"smollm2-135m","messages":[{"role":"user","content":"x"}],"max_tokens":4,"options":{"num_batch":64}}'
+expect "load-time option via /v1 rejected" 400
+keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat '{"messages":[{"role":"user","content":"x"}],"options":{"keep_alive":-1,"num_predict":4}}'
+expect "keep_alive -1 per request rejected" 400
+keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat '{"messages":[{"role":"user","content":"x"}],"options":{"num_ctx":2048,"num_predict":4}}'
+expect "the effective num_ctx is accepted" 200
+mgmt PATCH "/api/v1/deployments/${DEP[smollm2-135m]}" '{"limits":{"num_ctx":{"max":4096,"adjustable":true},"keep_alive":{"max":600,"adjustable":true}}}'
+expect "installer marks num_ctx / keep_alive adjustable" 200
+wait_for "smollm2-135m ready after the limits change" 300 dep_ready "${DEP[smollm2-135m]}"
+keyreq "$KEY" GET /api/v1/models/smollm2-135m/schema
+check "schema: num_ctx adjustable up to 4096" jq -e '.properties.num_ctx["x-modelbox-adjustable"] == true and .properties.num_ctx.maximum == 4096' "$WORK/body"
+keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat '{"messages":[{"role":"user","content":"Hi"}],"options":{"num_ctx":1024,"keep_alive":"2m","num_predict":4}}'
+expect "adjustable num_ctx within bounds" 200
+keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat '{"messages":[{"role":"user","content":"x"}],"options":{"num_ctx":8192,"num_predict":4}}'
+expect "adjustable num_ctx above max rejected" 400
+keyreq "$KEY" POST /api/v1/models/smollm2-135m/chat '{"messages":[{"role":"user","content":"x"}],"options":{"keep_alive":"-1s","num_predict":4}}'
+expect "keep_alive forever rejected even when adjustable" 400
+mgmt PATCH "/api/v1/deployments/${DEP[smollm2-135m]}" '{"limits":{}}'
+expect "reset limits" 200
+wait_for "smollm2-135m ready" 300 dep_ready "${DEP[smollm2-135m]}"
 
 # ------------------------------------------------------------------ authn/authz
 
@@ -378,6 +432,7 @@ expect "x-api-key header accepted" 200
 
 log "roles"
 USER_PW="user-$(rnd 18)"
+secret "$USER_PW"
 mgmt POST /api/v1/users "{\"email\":\"user@example.com\",\"name\":\"E2E User\",\"role\":\"user\",\"password\":\"$USER_PW\"}"
 expect "create user" 201
 USER_ID=$(jbody .id)
@@ -396,6 +451,7 @@ check "user cannot browse the catalog ($STATUS)" grep -Eq '^(403)$' <<<"$STATUS"
 mgmt POST /api/v1/api-keys '{"name":"user key","scopes":["inference"],"all_models":true}'
 expect "user can create an own key" 201
 USER_KEY=$(jbody .secret)
+secret "$USER_KEY"
 keyreq "$USER_KEY" GET /v1/models
 check "user sees no models without grants" jq -e '.data == []' "$WORK/body"
 mgmt POST /api/v1/api-keys '{"name":"user manage key","scopes":["manage"]}'
@@ -552,6 +608,21 @@ expect "removed model is gone from /v1" 404
 
 mgmt GET /api/v1/audit
 check "audit log has deploy entries" jq -e '[.entries[].action] | any(test("deploy"))' "$WORK/body"
+
+# ------------------------------------------------------------------ client IP (last: locks out this host's logins)
+
+log "X-Forwarded-For from untrusted peers is ignored (M3)"
+# Ten failures with rotating X-Forwarded-For values and e-mails: if XFF were
+# honoured every attempt would count for a different client.
+for i in $(seq 1 10); do
+	STATUS=$(curl -sS -o "$WORK/body" -w '%{http_code}' -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+		-H 'X-Modelbox-CSRF: 1' -H "Origin: $BASE" -H "X-Forwarded-For: 203.0.113.$i" \
+		--data-binary "{\"email\":\"nobody$i@example.com\",\"password\":\"wrong-password-$i\"}")
+done
+STATUS=$(curl -sS -o "$WORK/body" -w '%{http_code}' -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+	-H 'X-Modelbox-CSRF: 1' -H "Origin: $BASE" -H "X-Forwarded-For: 198.51.100.77" \
+	--data-binary '{"email":"nobody-else@example.com","password":"wrong-password-x"}')
+expect "per-client login limit not bypassed by spoofed X-Forwarded-For" 429
 
 # ------------------------------------------------------------------ summary
 

@@ -30,6 +30,8 @@ jobs:
           PERF_ROUNDS: "7"
           PERF_MAX_OVERHEAD: "20"
         run: scripts/e2e.sh
+      # scripts/e2e.sh sets a random admin password (never printed by the dashboard),
+      # masks every generated secret (::add-mask::) and scrubs them from compose.log.
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
