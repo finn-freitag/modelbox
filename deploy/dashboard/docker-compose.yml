@@ -1,12 +1,21 @@
 # modelbox dashboard: dashboard + PostgreSQL (+ optional Caddy for automatic HTTPS)
 #
 #   cp .env.example .env && $EDITOR .env     # set POSTGRES_PASSWORD, MODELBOX_PUBLIC_URL, ...
-#   docker compose up -d                     # dashboard on :8080 (put your own TLS proxy in front)
-#   docker compose --profile caddy up -d     # or: Caddy terminates TLS on :443 (needs DNS for MODELBOX_DOMAIN)
+#   docker compose --profile caddy up -d     # Caddy terminates TLS on :443 (needs DNS for MODELBOX_DOMAIN)
+#   docker compose up -d                     # or: dashboard on 127.0.0.1:8080 behind your own TLS proxy
 #
-# Ports: 8080 (HTTP; bind it to 127.0.0.1 via MODELBOX_HTTP_BIND when Caddy is used),
+# Ports: 8080 (plain HTTP, published on 127.0.0.1 only by default; see MODELBOX_HTTP_BIND),
 #        7443 (gRPC control plane, mTLS; nodes dial it), 80/443 (Caddy profile).
 # PostgreSQL is only on the internal "db" network. No Docker socket is mounted.
+#
+# Client IPs (login rate limiting, audit log): X-Forwarded-For is trusted only
+# from MODELBOX_TRUSTED_PROXIES, by default Caddy's fixed address 172.30.81.10.
+# Dynamic addresses on the "web" network come from 172.30.81.128/25, so no
+# other container can hold .10, and the bridge gateway 172.30.81.1 (through
+# which docker-proxy forwards connections to published ports) is NOT trusted.
+# Own reverse proxy on the docker host instead of Caddy: it reaches the
+# dashboard via the gateway, so set MODELBOX_TRUSTED_PROXIES=172.30.81.1/32 and
+# keep MODELBOX_HTTP_BIND=127.0.0.1 (then only local processes can connect).
 
 name: modelbox-dashboard
 
@@ -24,7 +33,7 @@ services:
       MODELBOX_GRPC_ENDPOINT: ${MODELBOX_GRPC_ENDPOINT:-}
       MODELBOX_ADMIN_EMAIL: ${MODELBOX_ADMIN_EMAIL:-admin@localhost}
       MODELBOX_ADMIN_PASSWORD: ${MODELBOX_ADMIN_PASSWORD:-}
-      MODELBOX_TRUSTED_PROXIES: ${MODELBOX_TRUSTED_PROXIES:-172.30.81.0/24}
+      MODELBOX_TRUSTED_PROXIES: ${MODELBOX_TRUSTED_PROXIES-172.30.81.10/32}
       MODELBOX_CATALOG_URLS: ${MODELBOX_CATALOG_URLS:-}
       MODELBOX_COOKIE_SECURE: ${MODELBOX_COOKIE_SECURE:-auto}
       MODELBOX_LOG_LEVEL: ${MODELBOX_LOG_LEVEL:-info}
@@ -33,7 +42,9 @@ services:
     volumes:
       - dashboard-data:/data
     ports:
-      - "${MODELBOX_HTTP_BIND:-0.0.0.0}:${MODELBOX_HTTP_PORT:-8080}:8080"
+      # Loopback only by default: plain HTTP must not be reachable from the
+      # network. Remote clients go through Caddy (or your TLS proxy).
+      - "${MODELBOX_HTTP_BIND:-127.0.0.1}:${MODELBOX_HTTP_PORT:-8080}:8080"
       - "${MODELBOX_GRPC_PORT:-7443}:7443"
     networks: [web, db]
     read_only: true
@@ -74,17 +85,23 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
-    networks: [web]
+    networks:
+      web:
+        # Fixed address: the only one MODELBOX_TRUSTED_PROXIES trusts.
+        ipv4_address: 172.30.81.10
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
 
 networks:
-  # Fixed subnet so MODELBOX_TRUSTED_PROXIES can name the Caddy container's network.
+  # Fixed subnet so Caddy gets a fixed address (172.30.81.10) outside the
+  # range Docker hands out dynamically (172.30.81.128/25).
   web:
     ipam:
       config:
         - subnet: 172.30.81.0/24
+          ip_range: 172.30.81.128/25
+          gateway: 172.30.81.1
   db:
     internal: true
 

@@ -190,6 +190,7 @@ func (a *API) mgmt(h mgmtHandler) http.Handler {
 			err = apierr.New(apierr.Forbidden, "you must change your password first").WithDetails(map[string]any{"must_change_password": true})
 		}
 		if err == nil {
+			httpx.BodyDeadline(w, r, httpx.ManagementBodyTimeout)
 			r.Body = http.MaxBytesReader(w, r.Body, a.Cfg.MaxBodyBytes)
 			err = h(w, r, core.Actor{P: res.p, IP: httpx.ClientIP(r.Context())})
 		}
@@ -216,6 +217,7 @@ func (a *API) native(h inferHandler) http.Handler {
 		if res.key != nil {
 			limit = res.key.RateLimitPerMinute
 		}
+		inferenceBodyDeadline(w, r)
 		h(w, r, res.p, limit)
 	})
 }
@@ -231,8 +233,19 @@ func (a *API) openai(h inferHandler) http.Handler {
 			httpx.WriteOpenAIError(w, r, a.Log, err)
 			return
 		}
+		inferenceBodyDeadline(w, r)
 		h(w, r, res.p, res.key.RateLimitPerMinute)
 	})
+}
+
+// inferenceBodyDeadline bounds reading inference bodies (longer for
+// multipart uploads).
+func inferenceBodyDeadline(w http.ResponseWriter, r *http.Request) {
+	d := httpx.InferenceBodyTimeout
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/") {
+		d = httpx.UploadBodyTimeout
+	}
+	httpx.BodyDeadline(w, r, d)
 }
 
 func (a *API) setSessionCookie(w http.ResponseWriter, token string, maxAge int) {

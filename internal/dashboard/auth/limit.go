@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -76,22 +77,57 @@ func (l *Limiter) gc(now time.Time) {
 	}
 }
 
-// LoginLimiter limits failed logins per client IP and per account. Only
-// failures consume budget; a success resets the account counter.
+// LoginLimiter limits failed logins per client network and per account.
+// Only failures consume budget; a success resets the account counter.
+//
+// IPv6 clients are grouped by /64 (one subscriber usually controls a whole
+// /64). Client and account failures live in separate tables, each bounded
+// (MaxEntries); when a table is full, entries whose window has expired go
+// first, then the oldest entries that are not currently locked out, and only
+// then the oldest lockouts. So flooding the limiter with fresh addresses or
+// e-mail addresses cannot wipe an active lockout (L1).
 type LoginLimiter struct {
-	mu       sync.Mutex
-	failures map[string][]time.Time
-	now      func() time.Time
-	// PerIP failures allowed in Window per IP, PerAccount per account.
+	mu   sync.Mutex
+	ips  failureTable
+	accs failureTable
+	now  func() time.Time
+	// PerIP failures allowed in Window per client network, PerAccount per
+	// account.
 	PerIP, PerAccount int
 	Window            time.Duration
+	// MaxEntries bounds each table (clients, accounts).
+	MaxEntries int
 }
 
-// NewLoginLimiter returns a limiter allowing 10 failures per IP and 5 per
-// account within 15 minutes.
+type failureTable map[string][]time.Time
+
+// NewLoginLimiter returns a limiter allowing 10 failures per client network
+// and 5 per account within 15 minutes, with at most 50,000 tracked clients
+// and 50,000 tracked accounts.
 func NewLoginLimiter() *LoginLimiter {
-	return &LoginLimiter{failures: map[string][]time.Time{}, now: time.Now, PerIP: 10, PerAccount: 5, Window: 15 * time.Minute}
+	return &LoginLimiter{ips: failureTable{}, accs: failureTable{}, now: time.Now, PerIP: 10, PerAccount: 5,
+		Window: 15 * time.Minute, MaxEntries: 50000}
 }
+
+// ClientKey returns the rate limiting key of a client address: the address
+// itself for IPv4, its /64 network for IPv6. Unparsable input is used as is.
+func ClientKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return a.String()
+	}
+	p, err := a.WithZone("").Prefix(64)
+	if err != nil {
+		return a.String()
+	}
+	return p.String()
+}
+
+func accountKey(account string) string { return strings.ToLower(strings.TrimSpace(account)) }
 
 // Check reports whether a login attempt is allowed and otherwise the time
 // until it is.
@@ -99,34 +135,34 @@ func (l *LoginLimiter) Check(ip, account string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if w := l.blocked("ip:"+ip, l.PerIP, now); w > 0 {
+	if w := l.blocked(l.ips, ClientKey(ip), l.PerIP, now); w > 0 {
 		return false, w
 	}
-	if w := l.blocked("acct:"+strings.ToLower(account), l.PerAccount, now); w > 0 {
+	if w := l.blocked(l.accs, accountKey(account), l.PerAccount, now); w > 0 {
 		return false, w
 	}
 	return true, 0
 }
 
-func (l *LoginLimiter) blocked(key string, max int, now time.Time) time.Duration {
-	ts := l.prune(key, now)
+func (l *LoginLimiter) blocked(t failureTable, key string, max int, now time.Time) time.Duration {
+	ts := l.prune(t, key, now)
 	if len(ts) < max {
 		return 0
 	}
 	return ts[len(ts)-max].Add(l.Window).Sub(now)
 }
 
-func (l *LoginLimiter) prune(key string, now time.Time) []time.Time {
-	ts := l.failures[key]
+func (l *LoginLimiter) prune(t failureTable, key string, now time.Time) []time.Time {
+	ts := t[key]
 	i := 0
 	for i < len(ts) && now.Sub(ts[i]) >= l.Window {
 		i++
 	}
 	ts = ts[i:]
 	if len(ts) == 0 {
-		delete(l.failures, key)
+		delete(t, key)
 	} else {
-		l.failures[key] = ts
+		t[key] = ts
 	}
 	return ts
 }
@@ -136,15 +172,51 @@ func (l *LoginLimiter) Fail(ip, account string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	for _, k := range []string{"ip:" + ip, "acct:" + strings.ToLower(account)} {
-		ts := l.prune(k, now)
-		if len(ts) > 100 {
-			ts = ts[len(ts)-100:]
-		}
-		l.failures[k] = append(ts, now)
+	l.record(l.ips, ClientKey(ip), l.PerIP, now)
+	l.record(l.accs, accountKey(account), l.PerAccount, now)
+}
+
+func (l *LoginLimiter) record(t failureTable, key string, max int, now time.Time) {
+	ts := l.prune(t, key, now)
+	if len(ts) == 0 && l.MaxEntries > 0 && len(t) >= l.MaxEntries {
+		l.evict(t, max, now)
 	}
-	if len(l.failures) > 100000 { // memory bound under attack
-		l.failures = map[string][]time.Time{}
+	if len(ts) >= 2*max { // only the newest max entries matter
+		ts = ts[len(ts)-max:]
+	}
+	t[key] = append(ts, now)
+}
+
+// evict frees about a tenth of a full table: expired entries, then the
+// oldest unlocked ones, then (only if everything is locked) the oldest
+// lockouts.
+func (l *LoginLimiter) evict(t failureTable, max int, now time.Time) {
+	target := len(t) - l.MaxEntries + l.MaxEntries/10 + 1
+	type ent struct {
+		key    string
+		last   time.Time
+		locked bool
+	}
+	var cands []ent
+	for k := range t {
+		ts := l.prune(t, k, now)
+		if len(ts) == 0 {
+			target--
+			continue
+		}
+		cands = append(cands, ent{k, ts[len(ts)-1], len(ts) >= max})
+	}
+	if target <= 0 {
+		return
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].locked != cands[j].locked {
+			return !cands[i].locked
+		}
+		return cands[i].last.Before(cands[j].last)
+	})
+	for i := 0; i < target && i < len(cands); i++ {
+		delete(t, cands[i].key)
 	}
 }
 
@@ -152,7 +224,7 @@ func (l *LoginLimiter) Fail(ip, account string) {
 func (l *LoginLimiter) Succeed(account string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.failures, "acct:"+strings.ToLower(account))
+	delete(l.accs, accountKey(account))
 }
 
 // ---------------------------------------------------------------- client IP
@@ -186,6 +258,27 @@ func ClientIP(r *http.Request, trusted []netip.Prefix) string {
 		}
 	}
 	return peer.String()
+}
+
+// TrustedProxyWarnings describes risky MODELBOX_TRUSTED_PROXIES entries:
+// IPv4 ranges wider than one address and IPv6 ranges wider than /128 also
+// cover other hosts on that network, e.g. the Docker bridge gateway through
+// which docker-proxy forwards published ports – their X-Forwarded-For would
+// then be trusted (spoofable client IPs, M3).
+func TrustedProxyWarnings(trusted []netip.Prefix) []string {
+	var out []string
+	for _, p := range trusted {
+		if p.Bits() == p.Addr().BitLen() {
+			continue
+		}
+		msg := "trusted proxy range " + p.String() + " covers more than one address; every host in it (e.g. a Docker bridge gateway"
+		if p.Addr().Is4() && p.Bits() <= 24 {
+			gw := p.Masked().Addr().Next()
+			msg += " " + gw.String()
+		}
+		out = append(out, msg+") can spoof client IPs via X-Forwarded-For; trust only your reverse proxy's address (/32)")
+	}
+	return out
 }
 
 func remoteAddr(s string) netip.Addr {

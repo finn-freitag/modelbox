@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/finn-freitag/modelbox/internal/dashboard/apierr"
 )
@@ -119,6 +120,56 @@ func WriteOpenAIError(w http.ResponseWriter, r *http.Request, log *slog.Logger, 
 		w.Header().Set("WWW-Authenticate", `Bearer realm="modelbox"`)
 	}
 	WriteJSON(w, e.Code.Status(), OpenAIErrorBody(e))
+}
+
+// Body read deadlines (L2). http.Server.ReadTimeout cannot be used because
+// responses stream for minutes, so the deadline only covers reading the
+// request body and is lifted as soon as the body is consumed.
+const (
+	ManagementBodyTimeout = 30 * time.Second
+	InferenceBodyTimeout  = 2 * time.Minute
+	UploadBodyTimeout     = 10 * time.Minute
+)
+
+// BodyDeadline limits how long reading r's body may take: a client that
+// trickles its body is cut off after d. The deadline is cleared when the body
+// returns EOF or an error, or is closed, so streaming responses and slow
+// handlers are not affected. Requests without a body are left alone.
+func BodyDeadline(w http.ResponseWriter, r *http.Request, d time.Duration) {
+	if r.Body == nil || r.Body == http.NoBody || (r.ContentLength == 0 && len(r.TransferEncoding) == 0) {
+		return
+	}
+	rc := http.NewResponseController(w)
+	if rc.SetReadDeadline(time.Now().Add(d)) != nil {
+		return // not supported (e.g. some test recorders)
+	}
+	r.Body = &deadlineBody{ReadCloser: r.Body, rc: rc}
+}
+
+type deadlineBody struct {
+	io.ReadCloser
+	rc   *http.ResponseController
+	done bool
+}
+
+func (b *deadlineBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		b.clear()
+	}
+	return n, err
+}
+
+func (b *deadlineBody) Close() error {
+	b.clear()
+	return b.ReadCloser.Close()
+}
+
+func (b *deadlineBody) clear() {
+	if !b.done {
+		b.done = true
+		_ = b.rc.SetReadDeadline(time.Time{})
+	}
 }
 
 // DecodeJSON decodes a JSON request body (limit bytes, unknown fields

@@ -19,9 +19,17 @@
 # the node mounts (read-only). After the node enrolled the value is useless; you
 # may remove it from .env. Never reuse it across installations.
 #
-# Only the dashboard publishes ports (8080 HTTP, 7443 gRPC for further nodes). The
-# node's inference port 7444 is reachable only on the internal "mesh" network.
-# For HTTPS put a reverse proxy in front (see deploy/dashboard, Caddy profile).
+# Only the dashboard publishes ports: 8080 (plain HTTP, on 127.0.0.1 only, for a
+# browser on this host) and 7443 (gRPC, mTLS, for further nodes). The node's
+# inference port 7444 is reachable only on the internal "mesh" network.
+#
+# This quickstart speaks plain HTTP (session cookies are not Secure because
+# MODELBOX_PUBLIC_URL is http://; MODELBOX_COOKIE_SECURE=auto follows the URL
+# scheme). Use it on localhost only. For access from other machines run the
+# dashboard behind TLS: deploy/dashboard with the Caddy profile, or your own
+# reverse proxy with MODELBOX_PUBLIC_URL=https://... (Secure cookies, HSTS).
+# MODELBOX_HTTP_BIND=0.0.0.0 publishes plain HTTP on all interfaces: only do
+# that behind a TLS proxy on another host, never for browsers or API clients.
 
 name: modelbox
 
@@ -47,7 +55,7 @@ services:
       - dashboard-data:/data
       - bootstrap:/bootstrap
     ports:
-      - "${MODELBOX_HTTP_PORT:-8080}:8080"
+      - "${MODELBOX_HTTP_BIND:-127.0.0.1}:${MODELBOX_HTTP_PORT:-8080}:8080"
       - "${MODELBOX_GRPC_PORT:-7443}:7443"
     networks: [web, db, mesh]
     read_only: true

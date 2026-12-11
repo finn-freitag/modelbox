@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/finn-freitag/modelbox/internal/dashboard/api"
+	"github.com/finn-freitag/modelbox/internal/dashboard/auth"
 	"github.com/finn-freitag/modelbox/internal/dashboard/catalogsvc"
 	"github.com/finn-freitag/modelbox/internal/dashboard/config"
 	"github.com/finn-freitag/modelbox/internal/dashboard/core"
@@ -92,6 +93,12 @@ func run() error {
 	}
 	log := newLogger(cfg)
 	log.Info("starting modelbox dashboard", "version", version.Version, "public_url", cfg.PublicURL.String(), "ui", ui.Available())
+	for _, w := range auth.TrustedProxyWarnings(cfg.TrustedProxies) {
+		log.Warn(w)
+	}
+	if cfg.PublicURL.Scheme != "https" && !cfg.CookieSecure {
+		log.Warn("MODELBOX_PUBLIC_URL is plain http: session cookies are not Secure and credentials travel unencrypted; use it only on localhost and put a TLS reverse proxy in front for remote access")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -145,6 +152,9 @@ func run() error {
 	mcpServer := mcpsrv.New(c, gw, log.With("component", "mcp"), cfg.Origin(), cfg.MaxInferenceBodyBytes)
 	router := api.New(c, gw, mcpServer.Handler(), ui.Handler(), cfg, log.With("component", "http"))
 
+	// No global ReadTimeout/WriteTimeout: inference and event streams run for
+	// minutes. Request bodies get per-route read deadlines instead
+	// (httpx.BodyDeadline); headers must arrive within 10 s.
 	httpSrv := &http.Server{Addr: cfg.Listen, Handler: router, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,
 		MaxHeaderBytes: 64 << 10, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
 	ns := nodesrv.New(c, log.With("component", "grpc"))

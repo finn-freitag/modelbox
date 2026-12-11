@@ -90,9 +90,13 @@ func (a *API) registerRoutes() {
 	}))
 
 	if a.MCP != nil {
+		mcpH := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpx.BodyDeadline(w, r, httpx.InferenceBodyTimeout)
+			a.MCP.ServeHTTP(w, r)
+		})
 		for _, m := range []string{"POST", "GET", "DELETE"} {
-			a.handle(m, "/mcp", a.MCP)
-			a.handle(m, "/mcp/{slug}", a.MCP)
+			a.handle(m, "/mcp", mcpH)
+			a.handle(m, "/mcp/{slug}", mcpH)
 		}
 	}
 
@@ -157,6 +161,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, a.Log, apierr.New(apierr.CSRF, "CSRF check failed: %s", reason))
 		return
 	}
+	httpx.BodyDeadline(w, r, httpx.ManagementBodyTimeout)
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
