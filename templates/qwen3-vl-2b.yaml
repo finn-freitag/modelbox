@@ -1,0 +1,24 @@
+# Verified 2026-12-11: see templates/README.md for the checklist.
+# The Ollama qwen3-vl:<size> tags are the Thinking variants (same digest as :<size>-thinking): the model
+# reasons before it answers. The vendor parameters (temperature 1, top_k 20, top_p 0.95) come from the params layer.
+id: qwen3-vl-2b
+name: "Qwen3-VL 2B"
+vendor: "Alibaba Qwen"
+description: >-
+  Qwen3-VL 2B (2B parameters, 256K context) is the Thinking variant of Alibaba's vision-language model:
+  it reasons step by step before answering, which improves accuracy but costs time on CPU. Good at
+  questions about photos, screenshots, charts and scanned pages, OCR in 32 languages (robust to blur and
+  tilt), locating things in an image as bounding boxes (grounding, e.g. "where is the signature?";
+  coordinates come back as text) and turning screenshots or diagrams into HTML/CSS or draw.io. The 2B
+  size runs on CPU-only machines (about 25 s for a short image question on 6 cores) and handles
+  captions, labels and short documents; for long pages or screenshot-to-code use 8B.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen3-VL-2B-Thinking
+capabilities: [chat, vision, tools]
+driver: ollama
+# download size: 1889519136 bytes
+model_ref: { name: "qwen3-vl:2b", digest: "sha256:0635d9d857d497aeadba3d7d27485746c50554446f9f6ec01ef39788221adbe8" }
+requirements: { ram: 3500M, disk: 2G, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 8192, temperature: 1.0, keep_alive: 10m }
+limits: { num_ctx: { max: 262144 } }
+tags: [office, multilingual, vision, ocr, thinking, small, cpu-ok]

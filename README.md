@@ -273,12 +273,16 @@ Threat model and reporting: [docs/SECURITY.md](docs/SECURITY.md).
 | `gemma4-e2b` / `e4b` / `12b` / `26b` / `31b` | Gemma 4 | ollama | chat, vision, tools | 6–24 G | Apache-2.0 |
 | `gemma3-270m` | Gemma 3 270M | ollama | chat | 1 G | Gemma |
 | `qwen3-0.6b` / `4b` / `8b` | Qwen3 | ollama | chat, tools | 1.5–7 G | Apache-2.0 |
-| `qwen3.5-0.8b` | Qwen3.5 0.8B | ollama | chat, vision, tools | 2.5 G | Apache-2.0 |
+| `qwen3.5-0.8b` / `2b` / `4b` / `9b` | Qwen3.5 | ollama | chat, vision, tools | 2.5–8 G | Apache-2.0 |
+| `qwen3-vl-2b` / `4b` / `8b` | Qwen3-VL (Thinking) | ollama | chat, vision, tools | 3.5–8.5 G | Apache-2.0 |
+| `minicpm-v4.6` | MiniCPM-V 4.6 | ollama | chat, vision | 2.5 G | Apache-2.0 |
 | `qwen2.5-0.5b` | Qwen2.5 0.5B Instruct | ollama | chat, tools | 1 G | Apache-2.0 |
 | `llama3.2-3b` | Llama 3.2 3B Instruct | ollama | chat, tools | 4 G | Llama 3.2 Community |
 | `mistral-small3.2-24b` | Mistral Small 3.2 24B | ollama | chat, vision, tools | 19 G | Apache-2.0 |
+| `ministral-3-3b` / `8b` / `14b` | Ministral 3 | ollama | chat, vision, tools | 5–12 G | Apache-2.0 |
 | `phi4-mini` | Phi-4-mini 3.8B | ollama | chat, tools | 4 G | MIT |
 | `granite3.3-2b` / `8b` | Granite 3.3 Instruct | ollama | chat, tools | 3–7 G | Apache-2.0 |
+| `granite3.2-vision-2b` | Granite 3.2 Vision 2B | ollama | chat, vision | 4.5 G | Apache-2.0 |
 | `smollm2-135m` / `360m` | SmolLM2 | ollama | chat (135m: + completion) | 0.5–1 G | Apache-2.0 |
 | `glm-ocr` | GLM-OCR | ollama | OCR, vision | 5 G | MIT |
 | `deepseek-ocr` | DeepSeek-OCR 3B | ollama | OCR, vision | 9 G | MIT |

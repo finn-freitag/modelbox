@@ -1,0 +1,22 @@
+# Verified 2026-12-11: see templates/README.md for the checklist.
+id: qwen3.5-2b
+name: "Qwen3.5 2B"
+vendor: "Alibaba Qwen"
+description: >-
+  Qwen3.5 2B (256K context) from Alibaba's natively multimodal Qwen3.5 family: text and image input,
+  tool calling and an optional thinking mode, 201 languages and dialects per the vendor. Its hybrid
+  linear-attention design keeps the memory for long contexts small. A small all-rounder for CPU nodes:
+  short summaries, email drafts, translation and simple questions about images or screenshots. Shipped
+  by Ollama in Q8_0, so it is larger than other 2B models; not reliable for long-document reasoning.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen3.5-2B/blob/main/LICENSE
+capabilities: [chat, vision, tools]
+driver: ollama
+# Tag is an Ollama manifest list (llama.cpp + MLX children); this digest is the
+# llama.cpp (GGUF) child that Linux nodes pull and that /api/tags reports.
+# download size: 2683396637 bytes
+model_ref: { name: "qwen3.5:2b", digest: "sha256:0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a" }
+requirements: { ram: 4G, disk: 3G, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 8192, temperature: 1.0, keep_alive: 10m }
+limits: { num_ctx: { max: 262144 } }
+tags: [office, multilingual, vision, thinking, small, cpu-ok]

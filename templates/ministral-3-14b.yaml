@@ -1,0 +1,21 @@
+# Verified 2026-12-11: see templates/README.md for the checklist.
+id: ministral-3-14b
+name: "Ministral 3 14B"
+vendor: "Mistral AI"
+description: >-
+  Ministral 3 14B (Instruct 2512, 256K context) from the French vendor Mistral AI, released under
+  Apache-2.0: image input, native function calling and JSON output, strong adherence to system prompts
+  and good quality in European languages (English, French, German, Spanish, Italian, Portuguese, Dutch)
+  plus Chinese, Japanese, Korean and Arabic. Ollama ships it with the vendor's low temperature (0.15)
+  for factual answers. The 14B size gives the best writing and reasoning quality of the family for
+  demanding office work; it needs about 12 GB of memory and a GPU with 12+ GB for comfortable speed.
+license: Apache-2.0
+license_url: https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512
+capabilities: [chat, vision, tools]
+driver: ollama
+# download size: 9082537031 bytes
+model_ref: { name: "ministral-3:14b", digest: "sha256:4760c35aeb9d9e9c6174c2492562c0b999e80a222804fd96b1915ab72bbcdcf7" }
+requirements: { ram: 12G, disk: 10G, vram: 0, prefers_gpu: true }
+defaults: { num_ctx: 8192, temperature: 0.15, keep_alive: 30m }
+limits: { num_ctx: { max: 262144 } }
+tags: [office, multilingual, vision, large, gpu-recommended]

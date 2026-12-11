@@ -1,0 +1,22 @@
+# Verified 2026-12-11: see templates/README.md for the checklist.
+id: ministral-3-8b
+name: "Ministral 3 8B"
+vendor: "Mistral AI"
+description: >-
+  Ministral 3 8B (Instruct 2512, 256K context) from the French vendor Mistral AI, released under
+  Apache-2.0: image input, native function calling and JSON output, strong adherence to system prompts
+  and good quality in European languages (English, French, German, Spanish, Italian, Portuguese, Dutch)
+  plus Chinese, Japanese, Korean and Arabic. Ollama ships it with the vendor's low temperature (0.15)
+  for factual answers. The 8B size is a solid team assistant for drafting, summarizing and translating
+  business documents, tool use and questions about scans and charts; usable on CPU, much faster with a
+  GPU.
+license: Apache-2.0
+license_url: https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512
+capabilities: [chat, vision, tools]
+driver: ollama
+# download size: 6022236102 bytes
+model_ref: { name: "ministral-3:8b", digest: "sha256:1922accd5827ebe6829e536369195db25eaf664528dc66206d646ea3bb386b71" }
+requirements: { ram: 8G, disk: 7G, vram: 0, prefers_gpu: true }
+defaults: { num_ctx: 8192, temperature: 0.15, keep_alive: 30m }
+limits: { num_ctx: { max: 262144 } }
+tags: [office, multilingual, vision, gpu-recommended]

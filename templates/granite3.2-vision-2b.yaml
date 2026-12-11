@@ -1,0 +1,24 @@
+# Verified 2026-12-11: see templates/README.md for the checklist.
+# Vendor params from the params layer: num_ctx 16384, temperature 0. The template layer renders system prompts.
+id: granite3.2-vision-2b
+name: "Granite 3.2 Vision 2B"
+vendor: "IBM"
+description: >-
+  IBM Granite Vision 3.2 (2B, 16K context) is a compact vision-language model built for visual document
+  understanding: extracting content from tables, charts, infographics, plots and diagrams, OCR and
+  answering questions about scanned business documents. It understands English instructions only (it can
+  still read text in other languages from an image, but may answer briefly unless asked precisely, e.g.
+  "Transcribe all text in this image"). Not meant for text-only chat (use Granite 3.3 for that). Runs on
+  CPU; image tiles use many tokens, so the default context is the full 16K window. Tool calling is not
+  part of the model card, so the template does not advertise it although the Ollama prompt template
+  accepts tools.
+license: Apache-2.0
+license_url: https://huggingface.co/ibm-granite/granite-vision-3.2-2b
+capabilities: [chat, vision]
+driver: ollama
+# download size: 2437851819 bytes
+model_ref: { name: "granite3.2-vision:2b", digest: "sha256:3be41a661804ad72cd08269816c5a145f1df6479ad07e2b3a7e29dba575d2669" }
+requirements: { ram: 4500M, disk: 3G, vram: 0, prefers_gpu: false }
+defaults: { num_ctx: 16384, temperature: 0, keep_alive: 15m }
+limits: { num_ctx: { max: 16384 } }
+tags: [office, vision, ocr, small, cpu-ok]

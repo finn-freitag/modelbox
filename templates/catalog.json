@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-10T14:30:03Z",
+  "generated_at": "2026-12-11T21:21:14Z",
   "templates": [
     {
       "id": "all-minilm-22m",
@@ -409,6 +409,44 @@
       ]
     },
     {
+      "id": "granite3.2-vision-2b",
+      "name": "Granite 3.2 Vision 2B",
+      "vendor": "IBM",
+      "description": "IBM Granite Vision 3.2 (2B, 16K context) is a compact vision-language model built for visual document understanding: extracting content from tables, charts, infographics, plots and diagrams, OCR and answering questions about scanned business documents. It understands English instructions only (it can still read text in other languages from an image, but may answer briefly unless asked precisely, e.g. \"Transcribe all text in this image\"). Not meant for text-only chat (use Granite 3.3 for that). Runs on CPU; image tiles use many tokens, so the default context is the full 16K window. Tool calling is not part of the model card, so the template does not advertise it although the Ollama prompt template accepts tools.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/ibm-granite/granite-vision-3.2-2b",
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "granite3.2-vision:2b",
+        "digest": "sha256:3be41a661804ad72cd08269816c5a145f1df6479ad07e2b3a7e29dba575d2669"
+      },
+      "requirements": {
+        "ram_bytes": 4718592000,
+        "disk_bytes": 3221225472
+      },
+      "defaults": {
+        "keep_alive": "15m",
+        "num_ctx": 16384,
+        "temperature": 0
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 16384
+        }
+      },
+      "tags": [
+        "office",
+        "vision",
+        "ocr",
+        "small",
+        "cpu-ok"
+      ]
+    },
+    {
       "id": "granite3.3-2b",
       "name": "Granite 3.3 2B Instruct",
       "vendor": "IBM",
@@ -516,6 +554,161 @@
         "office",
         "multilingual",
         "cpu-ok"
+      ]
+    },
+    {
+      "id": "minicpm-v4.6",
+      "name": "MiniCPM-V 4.6",
+      "vendor": "OpenBMB",
+      "description": "MiniCPM-V 4.6 (about 1.3B parameters: SigLIP2-400M vision encoder + Qwen3.5-0.8B language model, 256K context) is an edge-optimized vision model from OpenBMB. According to the vendor it beats Qwen3.5 0.8B on most image benchmarks and reaches Qwen3.5 2B level on OCRBench and other document tests while using far fewer image tokens, so it is fast on CPU. Good for image captions and alt text, reading short documents, receipts and screenshots, and simple image questions on weak hardware; its language skills are those of a sub-1B model, so do not use it for writing or long reasoning. Licensed Apache-2.0 per the official Hugging Face model card (the Ollama package carries no license file).",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/openbmb/MiniCPM-V-4.6#license",
+      "capabilities": [
+        "chat",
+        "vision"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "minicpm-v4.6:1b",
+        "digest": "sha256:e95583acac773b45d95469c069db44808c87295f924183f4c942d52616b2d132"
+      },
+      "requirements": {
+        "ram_bytes": 2621440000,
+        "disk_bytes": 2147483648
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 8192,
+        "temperature": 0.7
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "vision",
+        "ocr",
+        "tiny",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "ministral-3-14b",
+      "name": "Ministral 3 14B",
+      "vendor": "Mistral AI",
+      "description": "Ministral 3 14B (Instruct 2512, 256K context) from the French vendor Mistral AI, released under Apache-2.0: image input, native function calling and JSON output, strong adherence to system prompts and good quality in European languages (English, French, German, Spanish, Italian, Portuguese, Dutch) plus Chinese, Japanese, Korean and Arabic. Ollama ships it with the vendor's low temperature (0.15) for factual answers. The 14B size gives the best writing and reasoning quality of the family for demanding office work; it needs about 12 GB of memory and a GPU with 12+ GB for comfortable speed.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "ministral-3:14b",
+        "digest": "sha256:4760c35aeb9d9e9c6174c2492562c0b999e80a222804fd96b1915ab72bbcdcf7"
+      },
+      "requirements": {
+        "ram_bytes": 12884901888,
+        "disk_bytes": 10737418240,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 0.15
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "large",
+        "gpu-recommended"
+      ]
+    },
+    {
+      "id": "ministral-3-3b",
+      "name": "Ministral 3 3B",
+      "vendor": "Mistral AI",
+      "description": "Ministral 3 3B (Instruct 2512, 256K context) from the French vendor Mistral AI, released under Apache-2.0: image input, native function calling and JSON output, strong adherence to system prompts and good quality in European languages (English, French, German, Spanish, Italian, Portuguese, Dutch) plus Chinese, Japanese, Korean and Arabic. Ollama ships it with the vendor's low temperature (0.15) for factual answers. The 3B size runs on CPU for short drafts, classification, extraction into JSON and simple image questions; too small for nuanced long texts.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "ministral-3:3b",
+        "digest": "sha256:f04aa1c738f64e13c625b82ae92504fc0260fa6723b509ed1ece0fa188179b1d"
+      },
+      "requirements": {
+        "ram_bytes": 5368709120,
+        "disk_bytes": 3221225472
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 8192,
+        "temperature": 0.15
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "small",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "ministral-3-8b",
+      "name": "Ministral 3 8B",
+      "vendor": "Mistral AI",
+      "description": "Ministral 3 8B (Instruct 2512, 256K context) from the French vendor Mistral AI, released under Apache-2.0: image input, native function calling and JSON output, strong adherence to system prompts and good quality in European languages (English, French, German, Spanish, Italian, Portuguese, Dutch) plus Chinese, Japanese, Korean and Arabic. Ollama ships it with the vendor's low temperature (0.15) for factual answers. The 8B size is a solid team assistant for drafting, summarizing and translating business documents, tool use and questions about scans and charts; usable on CPU, much faster with a GPU.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "ministral-3:8b",
+        "digest": "sha256:1922accd5827ebe6829e536369195db25eaf664528dc66206d646ea3bb386b71"
+      },
+      "requirements": {
+        "ram_bytes": 8589934592,
+        "disk_bytes": 7516192768,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 0.15
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "gpu-recommended"
       ]
     },
     {
@@ -809,6 +1002,129 @@
       ]
     },
     {
+      "id": "qwen3-vl-2b",
+      "name": "Qwen3-VL 2B",
+      "vendor": "Alibaba Qwen",
+      "description": "Qwen3-VL 2B (2B parameters, 256K context) is the Thinking variant of Alibaba's vision-language model: it reasons step by step before answering, which improves accuracy but costs time on CPU. Good at questions about photos, screenshots, charts and scanned pages, OCR in 32 languages (robust to blur and tilt), locating things in an image as bounding boxes (grounding, e.g. \"where is the signature?\"; coordinates come back as text) and turning screenshots or diagrams into HTML/CSS or draw.io. The 2B size runs on CPU-only machines (about 25 s for a short image question on 6 cores) and handles captions, labels and short documents; for long pages or screenshot-to-code use 8B.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3-VL-2B-Thinking",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3-vl:2b",
+        "digest": "sha256:0635d9d857d497aeadba3d7d27485746c50554446f9f6ec01ef39788221adbe8"
+      },
+      "requirements": {
+        "ram_bytes": 3670016000,
+        "disk_bytes": 2147483648
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "ocr",
+        "thinking",
+        "small",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "qwen3-vl-4b",
+      "name": "Qwen3-VL 4B",
+      "vendor": "Alibaba Qwen",
+      "description": "Qwen3-VL 4B (4B parameters, 256K context) is the Thinking variant of Alibaba's vision-language model: it reasons step by step before answering, which improves accuracy but costs time on CPU. Good at questions about photos, screenshots, charts and scanned pages, OCR in 32 languages (robust to blur and tilt), locating things in an image as bounding boxes (grounding, e.g. \"where is the signature?\"; coordinates come back as text) and turning screenshots or diagrams into HTML/CSS or draw.io. The 4B size is the best balance for CPU nodes with 6-8 GB of free memory; a GPU makes multi-page work much faster.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3-VL-4B-Thinking",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3-vl:4b",
+        "digest": "sha256:a1b29c246319cdcb1f3842f36d29f198f737c0cf516ba1bcba34b1b974e87980"
+      },
+      "requirements": {
+        "ram_bytes": 5767168000,
+        "disk_bytes": 4294967296
+      },
+      "defaults": {
+        "keep_alive": "15m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "ocr",
+        "thinking",
+        "small",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "qwen3-vl-8b",
+      "name": "Qwen3-VL 8B",
+      "vendor": "Alibaba Qwen",
+      "description": "Qwen3-VL 8B (8B parameters, 256K context) is the Thinking variant of Alibaba's vision-language model: it reasons step by step before answering, which improves accuracy but costs time on CPU. Good at questions about photos, screenshots, charts and scanned pages, OCR in 32 languages (robust to blur and tilt), locating things in an image as bounding boxes (grounding, e.g. \"where is the signature?\"; coordinates come back as text) and turning screenshots or diagrams into HTML/CSS or draw.io. The 8B size gives the most reliable OCR, document understanding and screenshot-to-HTML/draw.io results of the three; on CPU long thinking answers take minutes, so a GPU with 8+ GB is recommended.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Thinking",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3-vl:8b",
+        "digest": "sha256:9cf69da2b16d097f7def535917c4b55a95d6c7ee5700eb69ab86b01b3cfca487"
+      },
+      "requirements": {
+        "ram_bytes": 8912896000,
+        "disk_bytes": 7516192768,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "ocr",
+        "thinking",
+        "gpu-recommended"
+      ]
+    },
+    {
       "id": "qwen3.5-0.8b",
       "name": "Qwen3.5 0.8B",
       "vendor": "Alibaba Qwen",
@@ -845,6 +1161,126 @@
         "vision",
         "multilingual",
         "thinking"
+      ]
+    },
+    {
+      "id": "qwen3.5-2b",
+      "name": "Qwen3.5 2B",
+      "vendor": "Alibaba Qwen",
+      "description": "Qwen3.5 2B (256K context) from Alibaba's natively multimodal Qwen3.5 family: text and image input, tool calling and an optional thinking mode, 201 languages and dialects per the vendor. Its hybrid linear-attention design keeps the memory for long contexts small. A small all-rounder for CPU nodes: short summaries, email drafts, translation and simple questions about images or screenshots. Shipped by Ollama in Q8_0, so it is larger than other 2B models; not reliable for long-document reasoning.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3.5-2B/blob/main/LICENSE",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3.5:2b",
+        "digest": "sha256:0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a"
+      },
+      "requirements": {
+        "ram_bytes": 4294967296,
+        "disk_bytes": 3221225472
+      },
+      "defaults": {
+        "keep_alive": "10m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "thinking",
+        "small",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "qwen3.5-4b",
+      "name": "Qwen3.5 4B",
+      "vendor": "Alibaba Qwen",
+      "description": "Qwen3.5 4B (256K context) from Alibaba's natively multimodal Qwen3.5 family: text and image input, tool calling and an optional thinking mode, 201 languages and dialects per the vendor. Its hybrid linear-attention design keeps the memory for long contexts small. Usable office assistant on CPU nodes with 6 GB of free memory: summaries, drafting and rewriting, translation, tool use and questions about scanned pages or charts. Noticeably faster with a GPU.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3.5:4b",
+        "digest": "sha256:d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"
+      },
+      "requirements": {
+        "ram_bytes": 4718592000,
+        "disk_bytes": 4294967296
+      },
+      "defaults": {
+        "keep_alive": "15m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "thinking",
+        "small",
+        "cpu-ok"
+      ]
+    },
+    {
+      "id": "qwen3.5-9b",
+      "name": "Qwen3.5 9B",
+      "vendor": "Alibaba Qwen",
+      "description": "Qwen3.5 9B (256K context) from Alibaba's natively multimodal Qwen3.5 family: text and image input, tool calling and an optional thinking mode, 201 languages and dialects per the vendor. Its hybrid linear-attention design keeps the memory for long contexts small. Strong general office model for long documents, careful drafting, translation, tool use and document/image questions. Needs about 8 GB of memory; runs on CPU but a GPU is recommended for interactive use.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE",
+      "capabilities": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "driver": "ollama",
+      "model_ref": {
+        "name": "qwen3.5:9b",
+        "digest": "sha256:56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"
+      },
+      "requirements": {
+        "ram_bytes": 8589934592,
+        "disk_bytes": 7516192768,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "keep_alive": "30m",
+        "num_ctx": 8192,
+        "temperature": 1
+      },
+      "limits": {
+        "num_ctx": {
+          "max": 262144
+        }
+      },
+      "tags": [
+        "office",
+        "multilingual",
+        "vision",
+        "thinking",
+        "gpu-recommended"
       ]
     },
     {
