@@ -256,6 +256,20 @@ func (g *Gateway) postJSON(ctx context.Context, m core.Model, path string, body 
 	return g.post(ctx, m, path, "application/json", bytes.NewReader(b))
 }
 
+// ctxErr reports why ctx ended: an upstream_timeout API error when the
+// inference timeout fired, the plain context error when the client went
+// away, nil while ctx is still live.
+func ctxErr(ctx context.Context) error {
+	switch err := ctx.Err(); {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.DeadlineExceeded):
+		return apierr.New(apierr.UpstreamTimeout, "model did not finish within the inference timeout")
+	default:
+		return err
+	}
+}
+
 // withTimeout derives the per-request context.
 func (g *Gateway) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	if g.Cfg != nil && g.Cfg.InferenceTimeout > 0 {
@@ -264,10 +278,33 @@ func (g *Gateway) withTimeout(ctx context.Context) (context.Context, context.Can
 	return context.WithCancel(ctx)
 }
 
-// record adds a usage sample.
-func (g *Gateway) record(p *authz.Principal, m core.Model, start time.Time, prompt, completion int64, failed bool) {
+// record adds a usage sample; err (nil on success) is stored as an error code.
+func (g *Gateway) record(p *authz.Principal, m core.Model, start time.Time, prompt, completion int64, err error) {
 	if g.Usage == nil || m.D == nil {
 		return
 	}
-	g.Usage.Add(p, m.D, time.Since(start), prompt, completion, failed)
+	g.Usage.Add(p, m.D, time.Since(start), prompt, completion, ErrorCode(err))
+}
+
+// ClientCanceled is the usage error code of requests the client abandoned
+// (disconnected or timed out on its side) before the model answered.
+const ClientCanceled = "client_canceled"
+
+// ErrorCode classifies a request error for usage statistics: "" for nil, the
+// API error code for *apierr.Error, upstream_timeout when the dashboard's
+// inference timeout fired, client_canceled when the caller went away and
+// internal for anything else.
+func ErrorCode(err error) string {
+	var ae *apierr.Error
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &ae):
+		return string(ae.Code)
+	case errors.Is(err, context.DeadlineExceeded):
+		return string(apierr.UpstreamTimeout)
+	case errors.Is(err, context.Canceled):
+		return ClientCanceled
+	}
+	return string(apierr.Internal)
 }

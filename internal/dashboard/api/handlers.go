@@ -795,6 +795,12 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request, ac core.Actor) error
 		tot.PromptTokens += row.PromptTokens
 		tot.CompletionTokens += row.CompletionTokens
 		lat += row.AvgLatencyMS * float64(row.Requests)
+		for code, n := range row.ErrorCodes {
+			if tot.ErrorCodes == nil {
+				tot.ErrorCodes = map[string]int64{}
+			}
+			tot.ErrorCodes[code] += n
+		}
 	}
 	if tot.Requests > 0 {
 		tot.AvgLatencyMS = lat / float64(tot.Requests)

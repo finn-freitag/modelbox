@@ -95,6 +95,9 @@ values must stay within min/max; an adjustable `num_ctx` is additionally capped 
 ((node memory budget − model RAM requirement) / 128 KiB per token, at least 2048), and `keep_alive` can never be
 negative ("forever") in a request; without an explicit `max` an adjustable `keep_alive` is capped at 24 h. Catalog templates cannot mark options adjustable. On `/v1` the usual OpenAI fields map to these options (`max_tokens` →
 `num_predict`, `response_format` → `format`, `reasoning_effort` → `think`, ...), plus an `options` object.
+`reasoning_effort: "none"` turns thinking off; `low`/`medium`/`high` are passed on as levels, but only models with
+effort levels (e.g. gpt-oss) honour them. Most thinking models (Gemma 4, Qwen 3, ...) treat any level as full
+thinking, which on CPU can take several times longer, so send `none` when you do not need the reasoning.
 
 OCR: the template's fixed prompt (e.g. GLM-OCR `Text Recognition:`) is sent as the **user** message text with the
 image (raw-template OCR models ignore system messages); custom prompts are only accepted for models without one.

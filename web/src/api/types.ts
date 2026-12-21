@@ -398,6 +398,8 @@ export interface UsageRow {
   user_id?: string | null
   requests: number
   errors: number
+  /** Errors split by code (upstream_timeout, client_canceled, ...); absent when none were recorded. */
+  error_codes?: Record<string, number>
   prompt_tokens: number
   completion_tokens: number
   avg_latency_ms?: number

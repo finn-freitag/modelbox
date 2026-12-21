@@ -19,7 +19,8 @@ driver: ollama
 # download size: 6687239934 bytes
 model_ref: { name: "deepseek-ocr:latest", digest: "sha256:0e7b018b8a22373167ee79c9a852821235488cbd2a2a5a93495558627423278c" }
 requirements: { ram: 9G, disk: 7G, vram: 0, prefers_gpu: true }
-defaults: { num_ctx: 8192, temperature: 0, keep_alive: 15m }
+# num_predict caps runaway repetition loops (see glm-ocr.yaml).
+defaults: { num_ctx: 8192, temperature: 0, num_predict: 4096, keep_alive: 15m }
 limits: { num_ctx: { max: 8192 } }
 tags: [office, ocr, gpu-recommended]
 system_prompt: "Convert the document to markdown."

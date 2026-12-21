@@ -33,8 +33,9 @@ func NewUsage(st *store.Store, log *slog.Logger) *Usage {
 	return &Usage{store: st, log: log, now: time.Now, pending: map[usageKey]*store.UsageDelta{}, keys: map[string]time.Time{}}
 }
 
-// Add records one request.
-func (u *Usage) Add(p *authz.Principal, d *store.Deployment, latency time.Duration, prompt, completion int64, failed bool) {
+// Add records one request; errCode is "" on success, else the error code
+// (see ErrorCode) counted per code next to the error total.
+func (u *Usage) Add(p *authz.Principal, d *store.Deployment, latency time.Duration, prompt, completion int64, errCode string) {
 	keyID := store.NilUUID
 	if p.Key != nil {
 		keyID = p.Key.ID
@@ -50,8 +51,12 @@ func (u *Usage) Add(p *authz.Principal, d *store.Deployment, latency time.Durati
 		u.pending[k] = e
 	}
 	e.Requests++
-	if failed {
+	if errCode != "" {
 		e.Errors++
+		if e.ErrorCodes == nil {
+			e.ErrorCodes = map[string]int64{}
+		}
+		e.ErrorCodes[errCode]++
 	}
 	e.PromptTokens += prompt
 	e.CompletionTokens += completion

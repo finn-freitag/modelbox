@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -353,5 +354,32 @@ func TestTranscriptContentType(t *testing.T) {
 		if got := transcriptContentType(in); got != want {
 			t.Errorf("%q -> %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestErrorCode(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{nil, ""},
+		{apierr.New(apierr.UpstreamError, "x"), "upstream_error"},
+		{fmt.Errorf("wrapped: %w", apierr.New(apierr.Unavailable, "x")), "unavailable"},
+		{context.DeadlineExceeded, "upstream_timeout"},
+		{fmt.Errorf("read: %w", context.Canceled), ClientCanceled},
+		{errors.New("boom"), "internal"},
+	}
+	for _, c := range cases {
+		if got := ErrorCode(c.err); got != c.want {
+			t.Errorf("ErrorCode(%v) = %q, want %q", c.err, got, c.want)
+		}
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if got := ErrorCode(ctxErr(ctx)); got != "upstream_timeout" {
+		t.Errorf("ctxErr(deadline) code = %q", got)
+	}
+	if ctxErr(context.Background()) != nil {
+		t.Error("ctxErr(live) != nil")
 	}
 }

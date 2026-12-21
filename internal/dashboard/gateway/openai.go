@@ -383,7 +383,7 @@ func (g *Gateway) OpenAIChat(w http.ResponseWriter, r *http.Request, p *authz.Pr
 		err = g.requireReady(m)
 	}
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteOpenAIError(w, r, g.Log, err)
 		return
 	}
@@ -391,7 +391,7 @@ func (g *Gateway) OpenAIChat(w http.ResponseWriter, r *http.Request, p *authz.Pr
 	defer cancel()
 	resp, err := g.postJSON(ctx, m, "/api/chat", body)
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteOpenAIError(w, r, g.Log, err)
 		return
 	}
@@ -400,17 +400,21 @@ func (g *Gateway) OpenAIChat(w http.ResponseWriter, r *http.Request, p *authz.Pr
 	if req.Stream {
 		meta.IncludeUsage = req.StreamOptions != nil && req.StreamOptions.IncludeUsage
 		pt, ct, err := streamOpenAIChat(ctx, w, resp.Body, meta, g.KeepAlive)
-		g.record(p, m, start, pt, ct, err != nil)
+		g.record(p, m, start, pt, ct, err)
 		return
 	}
 	var c ollamaChunk
 	if err := json.NewDecoder(resp.Body).Decode(&c); err != nil || c.Error != "" {
-		g.record(p, m, start, 0, 0, true)
-		msg := c.Error
-		if msg == "" {
-			msg = "invalid backend response"
+		ferr := ctxErr(ctx)
+		if ferr == nil {
+			msg := c.Error
+			if msg == "" {
+				msg = "invalid backend response"
+			}
+			ferr = apierr.New(apierr.UpstreamError, "%s", msg)
 		}
-		httpx.WriteOpenAIError(w, r, g.Log, apierr.New(apierr.UpstreamError, "%s", msg))
+		g.record(p, m, start, 0, 0, ferr)
+		httpx.WriteOpenAIError(w, r, g.Log, ferr)
 		return
 	}
 	msg := map[string]any{"role": "assistant", "content": ""}
@@ -432,7 +436,7 @@ func (g *Gateway) OpenAIChat(w http.ResponseWriter, r *http.Request, p *authz.Pr
 			}
 		}
 	}
-	g.record(p, m, start, c.PromptEvalCount, c.EvalCount, false)
+	g.record(p, m, start, c.PromptEvalCount, c.EvalCount, nil)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": meta.ID, "object": "chat.completion", "created": meta.Created, "model": m.D.Slug,
 		"system_fingerprint": "modelbox", "choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": finishReason(c.DoneReason, tools), "logprobs": nil}},
 		"usage": c.usage()})
@@ -551,7 +555,7 @@ func (g *Gateway) OpenAICompletions(w http.ResponseWriter, r *http.Request, p *a
 		err = g.requireReady(m)
 	}
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteOpenAIError(w, r, g.Log, err)
 		return
 	}
@@ -563,7 +567,7 @@ func (g *Gateway) OpenAICompletions(w http.ResponseWriter, r *http.Request, p *a
 	defer cancel()
 	resp, err := g.postJSON(ctx, m, "/api/generate", buildOllamaBody(ollamaName(m.D), req.Stream, placed, extra))
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteOpenAIError(w, r, g.Log, err)
 		return
 	}
@@ -572,16 +576,20 @@ func (g *Gateway) OpenAICompletions(w http.ResponseWriter, r *http.Request, p *a
 	if req.Stream {
 		meta.IncludeUsage = req.StreamOptions != nil && req.StreamOptions.IncludeUsage
 		pt, ct, err := streamOpenAICompletion(ctx, w, resp.Body, meta, g.KeepAlive)
-		g.record(p, m, start, pt, ct, err != nil)
+		g.record(p, m, start, pt, ct, err)
 		return
 	}
 	var c ollamaChunk
 	if err := json.NewDecoder(resp.Body).Decode(&c); err != nil || c.Error != "" {
-		g.record(p, m, start, 0, 0, true)
-		httpx.WriteOpenAIError(w, r, g.Log, apierr.New(apierr.UpstreamError, "invalid backend response"))
+		ferr := ctxErr(ctx)
+		if ferr == nil {
+			ferr = apierr.New(apierr.UpstreamError, "invalid backend response")
+		}
+		g.record(p, m, start, 0, 0, ferr)
+		httpx.WriteOpenAIError(w, r, g.Log, ferr)
 		return
 	}
-	g.record(p, m, start, c.PromptEvalCount, c.EvalCount, false)
+	g.record(p, m, start, c.PromptEvalCount, c.EvalCount, nil)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": meta.ID, "object": "text_completion", "created": meta.Created, "model": m.D.Slug,
 		"choices": []any{map[string]any{"index": 0, "text": c.Response, "finish_reason": finishReason(c.DoneReason, false), "logprobs": nil}},
 		"usage":   c.usage()})
@@ -620,11 +628,11 @@ func (g *Gateway) OpenAIEmbeddings(w http.ResponseWriter, r *http.Request, p *au
 	}
 	res, err := g.embed(r.Context(), m, req.Input, opts)
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteOpenAIError(w, r, g.Log, err)
 		return
 	}
-	g.record(p, m, start, res.PromptEvalCount, 0, false)
+	g.record(p, m, start, res.PromptEvalCount, 0, nil)
 	data := make([]any, len(res.Embeddings))
 	for i, e := range res.Embeddings {
 		var emb any = e

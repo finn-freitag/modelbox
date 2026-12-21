@@ -29,6 +29,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -384,9 +385,10 @@ func (s *Server) call(ctx context.Context, pi principalInfo, tool string, ms []c
 		return toolError(err)
 	}
 	defer release()
+	start := time.Now()
 	res, prompt, completion, err := s.run(ctx, m, tool, &a)
 	if s.GW.Usage != nil {
-		s.GW.Usage.Add(pi.p, m.D, 0, prompt, completion, err != nil)
+		s.GW.Usage.Add(pi.p, m.D, time.Since(start), prompt, completion, gateway.ErrorCode(err))
 	}
 	if err != nil {
 		return toolError(err)

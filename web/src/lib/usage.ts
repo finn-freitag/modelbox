@@ -50,11 +50,22 @@ export function byModel(rows: UsageRow[]): (UsageRow & { slug: string })[] {
     a.avg_latency_ms = n ? ((a.avg_latency_ms ?? 0) * a.requests + (r.avg_latency_ms ?? 0) * r.requests) / n : 0
     a.requests = n
     a.errors += r.errors
+    for (const [code, n] of Object.entries(r.error_codes ?? {})) {
+      a.error_codes = { ...a.error_codes, [code]: (a.error_codes?.[code] ?? 0) + n }
+    }
     a.prompt_tokens += r.prompt_tokens
     a.completion_tokens += r.completion_tokens
     m.set(slug, a)
   }
   return [...m.values()].sort((a, b) => b.requests - a.requests)
+}
+
+/** "upstream_timeout ×3, client_canceled ×1", most frequent first; "" when there is no breakdown. */
+export function errorBreakdown(codes?: Record<string, number>): string {
+  return Object.entries(codes ?? {})
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([code, n]) => `${code} ×${n}`)
+    .join(', ')
 }
 
 /** A "nice" axis maximum ≥ v (1, 2, 5 × 10^n). */

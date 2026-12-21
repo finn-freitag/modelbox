@@ -83,15 +83,28 @@ func (q *Q) AddUsage(ctx context.Context, deltas []UsageDelta) error {
 	}
 	b := &pgx.Batch{}
 	for _, d := range deltas {
-		b.Queue(`INSERT INTO usage_hourly (hour, api_key_id, deployment_id, user_id, slug, requests, errors, prompt_tokens, completion_tokens, latency_ms_sum)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		codes := d.ErrorCodes
+		if codes == nil {
+			codes = map[string]int64{}
+		}
+		codesJSON, err := json.Marshal(codes)
+		if err != nil {
+			return err
+		}
+		// error_codes merges per key: existing counts plus the new ones.
+		b.Queue(`INSERT INTO usage_hourly (hour, api_key_id, deployment_id, user_id, slug, requests, errors, prompt_tokens, completion_tokens, latency_ms_sum, error_codes)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 			ON CONFLICT (hour, api_key_id, deployment_id) DO UPDATE SET
 				requests = usage_hourly.requests + EXCLUDED.requests, errors = usage_hourly.errors + EXCLUDED.errors,
 				prompt_tokens = usage_hourly.prompt_tokens + EXCLUDED.prompt_tokens,
 				completion_tokens = usage_hourly.completion_tokens + EXCLUDED.completion_tokens,
-				latency_ms_sum = usage_hourly.latency_ms_sum + EXCLUDED.latency_ms_sum, slug = EXCLUDED.slug`,
+				latency_ms_sum = usage_hourly.latency_ms_sum + EXCLUDED.latency_ms_sum, slug = EXCLUDED.slug,
+				error_codes = COALESCE((SELECT jsonb_object_agg(c.key, c.n) FROM (
+					SELECT e.key, sum(e.value::bigint) AS n
+					FROM (SELECT * FROM jsonb_each_text(usage_hourly.error_codes) UNION ALL SELECT * FROM jsonb_each_text(EXCLUDED.error_codes)) e
+					GROUP BY e.key) c), '{}'::jsonb)`,
 			d.Hour.UTC().Truncate(time.Hour), d.APIKeyID, d.DeploymentID, d.UserID, d.Slug, d.Requests, d.Errors,
-			d.PromptTokens, d.CompletionTokens, d.LatencyMSSum)
+			d.PromptTokens, d.CompletionTokens, d.LatencyMSSum, codesJSON)
 	}
 	type batcher interface {
 		SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
@@ -136,7 +149,8 @@ func (q *Q) QueryUsage(ctx context.Context, f UsageFilter) ([]UsageRow, error) {
 		where += fmt.Sprintf(` AND u.api_key_id = $%d`, len(args))
 	}
 	sql := `SELECT ` + bucket + ` AS b, u.deployment_id::text, max(u.slug), u.api_key_id::text, COALESCE(max(k.name), ''), max(u.user_id::text),
-		sum(u.requests), sum(u.errors), sum(u.prompt_tokens), sum(u.completion_tokens), sum(u.latency_ms_sum)
+		sum(u.requests), sum(u.errors), sum(u.prompt_tokens), sum(u.completion_tokens), sum(u.latency_ms_sum),
+		COALESCE(jsonb_agg(u.error_codes) FILTER (WHERE u.error_codes <> '{}'::jsonb), '[]'::jsonb)
 		FROM usage_hourly u LEFT JOIN api_keys k ON k.id = u.api_key_id
 		WHERE ` + where + ` GROUP BY b, u.deployment_id, u.api_key_id ORDER BY b NULLS FIRST, 3, 5`
 	rows, err := q.q.Query(ctx, sql, args...)
@@ -149,8 +163,21 @@ func (q *Q) QueryUsage(ctx context.Context, f UsageFilter) ([]UsageRow, error) {
 		var r UsageRow
 		var dep, key, user string
 		var lat int64
-		if err := rows.Scan(&r.Bucket, &dep, &r.Slug, &key, &r.APIKeyName, &user, &r.Requests, &r.Errors, &r.PromptTokens, &r.CompletionTokens, &lat); err != nil {
+		var codesRaw []byte
+		if err := rows.Scan(&r.Bucket, &dep, &r.Slug, &key, &r.APIKeyName, &user, &r.Requests, &r.Errors, &r.PromptTokens, &r.CompletionTokens, &lat, &codesRaw); err != nil {
 			return nil, mapErr(err)
+		}
+		var perHour []map[string]int64
+		if err := json.Unmarshal(codesRaw, &perHour); err != nil {
+			return nil, fmt.Errorf("store: usage error_codes: %w", err)
+		}
+		for _, m := range perHour {
+			for code, n := range m {
+				if r.ErrorCodes == nil {
+					r.ErrorCodes = map[string]int64{}
+				}
+				r.ErrorCodes[code] += n
+			}
 		}
 		r.DeploymentID, r.UserID = &dep, &user
 		if key != NilUUID {

@@ -5,7 +5,7 @@ import type { UsageGroupBy } from '../api/types'
 import { useAuth } from '../auth'
 import { Card, Empty, ErrorBox, PageHead, Segmented, Skeleton } from '../components/ui'
 import { formatCount } from '../lib/format'
-import { bucketStarts, byModel, niceMax, toSeries } from '../lib/usage'
+import { bucketStarts, byModel, errorBreakdown, niceMax, toSeries } from '../lib/usage'
 import type { SeriesPoint } from '../lib/usage'
 
 type Range = '24h' | '7d' | '30d'
@@ -99,7 +99,10 @@ export function UsagePage() {
                       <td className="num">{m.requests.toLocaleString()}</td>
                       <td className="num">{formatCount(m.prompt_tokens)}</td>
                       <td className="num">{formatCount(m.completion_tokens)}</td>
-                      <td className="num">{m.errors}</td>
+                      <td className="num" title={errorBreakdown(m.error_codes) || undefined}>
+                        {m.errors}
+                        {m.errors > 0 && errorBreakdown(m.error_codes) && <div className="muted small">{errorBreakdown(m.error_codes)}</div>}
+                      </td>
                       <td className="num">{m.avg_latency_ms ? `${Math.round(m.avg_latency_ms)} ms` : '–'}</td>
                     </tr>
                   ))}

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-11T21:21:14Z",
+  "generated_at": "2026-12-21T10:33:01Z",
   "templates": [
     {
       "id": "all-minilm-22m",
@@ -92,6 +92,7 @@
       "defaults": {
         "keep_alive": "15m",
         "num_ctx": 8192,
+        "num_predict": 4096,
         "temperature": 0
       },
       "limits": {
@@ -360,6 +361,7 @@
       "defaults": {
         "keep_alive": "30m",
         "num_ctx": 16384,
+        "num_predict": 4096,
         "temperature": 0
       },
       "limits": {

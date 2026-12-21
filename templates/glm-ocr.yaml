@@ -18,7 +18,10 @@ driver: ollama
 # download size: 2655025567 bytes
 model_ref: { name: "glm-ocr:latest", digest: "sha256:89d735dd9c07791953756edd275e5501464df61288b1cd5486c5c50c8c058b32" }
 requirements: { ram: 5G, disk: 3G, vram: 0, prefers_gpu: false }
-defaults: { num_ctx: 16384, temperature: 0, keep_alive: 30m }
+# num_predict caps runaway repetition loops (a known GLM-OCR failure on tables and dot leaders):
+# without it a looping page generates until the inference timeout and blocks the node meanwhile.
+# 4096 tokens covers a dense full page; callers can raise it per request.
+defaults: { num_ctx: 16384, temperature: 0, num_predict: 4096, keep_alive: 30m }
 limits: { num_ctx: { max: 131072 } }
 tags: [office, ocr, multilingual, recommended]
 system_prompt: "Text Recognition:"

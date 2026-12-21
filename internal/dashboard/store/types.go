@@ -224,6 +224,7 @@ type UsageDelta struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	LatencyMSSum     int64
+	ErrorCodes       map[string]int64 // error code -> count; nil when there were no errors
 }
 
 // UsageRow is an aggregated usage row (API shape).
@@ -239,6 +240,10 @@ type UsageRow struct {
 	PromptTokens     int64      `json:"prompt_tokens"`
 	CompletionTokens int64      `json:"completion_tokens"`
 	AvgLatencyMS     float64    `json:"avg_latency_ms"`
+	// ErrorCodes splits Errors by error code (upstream_timeout,
+	// client_canceled, upstream_error, ...). Errors recorded before this
+	// breakdown existed are not included, so the sum can be lower than Errors.
+	ErrorCodes map[string]int64 `json:"error_codes,omitempty"`
 }
 
 // Settings are the global runtime settings (admin-editable).

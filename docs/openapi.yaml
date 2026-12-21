@@ -1187,7 +1187,9 @@ paths:
         Supported: `messages` (string or content parts `text` / `image_url` with **data URLs only**), `tools`,
         `tool_choice` (`auto`/`none` only), `response_format` (`text`, `json_object`, `json_schema`),
         `temperature`, `top_p`, `max_tokens` / `max_completion_tokens`, `stop`, `seed`, `presence_penalty`,
-        `frequency_penalty`, `reasoning_effort` (`low`/`medium`/`high` → think), `stream`,
+        `frequency_penalty`, `reasoning_effort` (`none` → think false; `low`/`medium`/`high` → think
+        with that level, which only models with effort levels such as gpt-oss honour: most thinking models,
+        e.g. Gemma 4 and Qwen 3, treat any level as full thinking, so use `none` for fast answers), `stream`,
         `stream_options.include_usage`, `logprobs`, `top_logprobs`. Extensions: an `options` object with any
         ollama option of the model schema (`top_k`, `min_p`, `repeat_penalty`, `think`, ...), plus top-level `top_k`,
         `min_p`, `repeat_penalty`, `num_ctx`, `keep_alive` for SDK convenience. Deployment-level options (`num_ctx`,
@@ -2104,6 +2106,13 @@ components:
         user_id: { type: [string, "null"], format: uuid }
         requests: { type: integer, format: int64 }
         errors: { type: integer, format: int64 }
+        error_codes:
+          type: object
+          additionalProperties: { type: integer, format: int64 }
+          description: >-
+            Errors split by code, e.g. upstream_timeout (dashboard inference timeout hit), client_canceled
+            (the caller disconnected or timed out first), upstream_error, unavailable, validation, internal.
+            Omitted when empty. Errors recorded before this field existed are not broken down.
         prompt_tokens: { type: integer, format: int64 }
         completion_tokens: { type: integer, format: int64 }
         avg_latency_ms: { type: number }

@@ -118,6 +118,9 @@ func (g *Gateway) complete(ctx context.Context, m core.Model, path string, body 
 	defer resp.Body.Close()
 	var c ollamaChunk
 	if err := json.NewDecoder(resp.Body).Decode(&c); err != nil {
+		if cerr := ctxErr(ctx); cerr != nil {
+			return nil, cerr
+		}
 		return nil, apierr.New(apierr.UpstreamError, "invalid backend response")
 	}
 	if c.Error != "" {
@@ -341,11 +344,11 @@ func (g *Gateway) NativeChat(w http.ResponseWriter, r *http.Request, p *authz.Pr
 	if !req.Stream {
 		res, err := g.Chat(r.Context(), m, req.Messages, req.Tools, req.Options)
 		if err != nil {
-			g.record(p, m, start, 0, 0, true)
+			g.record(p, m, start, 0, 0, err)
 			httpx.WriteError(w, r, g.Log, err)
 			return
 		}
-		g.record(p, m, start, res.Usage.PromptTokens, res.Usage.CompletionTokens, false)
+		g.record(p, m, start, res.Usage.PromptTokens, res.Usage.CompletionTokens, nil)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"model": m.D.Slug, "created_at": time.Now().UTC(), "message": res.Message,
 			"done_reason": res.DoneReason, "usage": res.Usage, "timings": res.Timings})
 		return
@@ -356,7 +359,7 @@ func (g *Gateway) NativeChat(w http.ResponseWriter, r *http.Request, p *authz.Pr
 
 func (g *Gateway) nativeStream(w http.ResponseWriter, r *http.Request, p *authz.Principal, m core.Model, start time.Time, path string, body map[string]any, err error, chat bool) {
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteError(w, r, g.Log, err)
 		return
 	}
@@ -364,13 +367,13 @@ func (g *Gateway) nativeStream(w http.ResponseWriter, r *http.Request, p *authz.
 	defer cancel()
 	resp, err := g.postJSON(ctx, m, path, body)
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteError(w, r, g.Log, err)
 		return
 	}
 	defer resp.Body.Close()
 	pt, ct, err := streamNative(ctx, w, resp.Body, m.D.Slug, chat)
-	g.record(p, m, start, pt, ct, err != nil)
+	g.record(p, m, start, pt, ct, err)
 }
 
 // NativeGenerateRequest is the native generate body.
@@ -438,11 +441,11 @@ func (g *Gateway) NativeGenerate(w http.ResponseWriter, r *http.Request, p *auth
 		c, err = g.complete(r.Context(), m, "/api/generate", body)
 	}
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteError(w, r, g.Log, err)
 		return
 	}
-	g.record(p, m, start, c.PromptEvalCount, c.EvalCount, false)
+	g.record(p, m, start, c.PromptEvalCount, c.EvalCount, nil)
 	out := map[string]any{"model": m.D.Slug, "created_at": time.Now().UTC(), "response": c.Response, "done_reason": c.DoneReason,
 		"usage": c.usage(), "timings": c.timings()}
 	if c.Thinking != "" {
@@ -468,11 +471,11 @@ func (g *Gateway) NativeEmbed(w http.ResponseWriter, r *http.Request, p *authz.P
 	}
 	res, err := g.embed(r.Context(), m, req.Input, req.Options)
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteError(w, r, g.Log, err)
 		return
 	}
-	g.record(p, m, start, res.PromptEvalCount, 0, false)
+	g.record(p, m, start, res.PromptEvalCount, 0, nil)
 	dims := 0
 	if len(res.Embeddings) > 0 {
 		dims = len(res.Embeddings[0])
@@ -498,11 +501,11 @@ func (g *Gateway) NativeOCR(w http.ResponseWriter, r *http.Request, p *authz.Pri
 	}
 	res, err := g.OCR(r.Context(), m, image, prompt, opts)
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		httpx.WriteError(w, r, g.Log, err)
 		return
 	}
-	g.record(p, m, start, res.Usage.PromptTokens, res.Usage.CompletionTokens, false)
+	g.record(p, m, start, res.Usage.PromptTokens, res.Usage.CompletionTokens, nil)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"model": m.D.Slug, "text": res.Text, "usage": res.Usage, "timings": res.Timings})
 }
 
@@ -648,11 +651,11 @@ func (g *Gateway) transcribeHTTP(w http.ResponseWriter, r *http.Request, p *auth
 	}
 	body, ct, err := g.Transcribe(r.Context(), m, hdr.Filename, f, opts)
 	if err != nil {
-		g.record(p, m, start, 0, 0, true)
+		g.record(p, m, start, 0, 0, err)
 		writeErr(w, r, g.Log, err)
 		return
 	}
-	g.record(p, m, start, 0, 0, false)
+	g.record(p, m, start, 0, 0, nil)
 	w.Header().Set("Content-Type", ct)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
