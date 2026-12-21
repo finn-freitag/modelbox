@@ -158,4 +158,4 @@ most hourly, so a stolen node certificate cannot be used to mint fresh certifica
   `node_id` after reinstalling.
 - Watch the audit log (logins, key and deployment changes, node enrollment/revocation, settings).
 - Update images regularly (third-party images are pinned by digest and Dependabot keeps them current; CI runs
-  `govulncheck`). `latest` is the newest release; `edge` follows the main branch.
+  `govulncheck`). `latest` (and its alias `edge`) follows the main branch.

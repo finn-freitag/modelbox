@@ -333,9 +333,9 @@ Layout: `cmd/` (binaries), `internal/dashboard/` (API, auth, gateway, MCP, sched
 CI: [.github/workflows](.github/workflows) (tests, govulncheck, image builds; nightly E2E; multi-arch
 release images on `ghcr.io/finn-freitag/modelbox-dashboard` and `ghcr.io/finn-freitag/modelbox-node`).
 
-Image tags: `X.Y.Z` and `X.Y` for releases, `latest` = the newest release (the compose files default to it via
-`MODELBOX_VERSION`), `edge` = the current main branch, `sha-<short>` for every build. Pin `MODELBOX_VERSION` to a
-release in production.
+Image tags: `latest` = the current main branch (the compose files default to it via `MODELBOX_VERSION`, so updating
+is just `docker compose pull && docker compose up -d`), `edge` = alias of `latest`, `sha-<short>` for every build,
+`X.Y.Z`/`X.Y` for optional `v*` release tags. Set `MODELBOX_VERSION` to a `sha-<short>` or release tag to pin a build.
 
 ## License
 

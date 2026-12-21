@@ -3,10 +3,10 @@ name: Release images
 # Multi-arch images on ghcr.io:
 #   ghcr.io/finn-freitag/modelbox-dashboard, ghcr.io/finn-freitag/modelbox-node
 # Tags:
-#   v* git tags:  <major>.<minor>.<patch>, <major>.<minor>, sha-<short>, and
-#                 latest when the tag is the newest non-prerelease v* release
-#                 (re-tagging an older patch release does not move latest back)
-#   main branch:  edge, sha-<short>  (never latest)
+#   main branch:  latest, edge (alias of latest, kept for existing setups), sha-<short>
+#                 -> a plain `docker compose pull` always gets the current main build
+#   v* git tags:  <major>.<minor>.<patch>, <major>.<minor>, sha-<short> (optional pins;
+#                 they never move latest)
 
 on:
   push:
@@ -44,21 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # all tags, to decide whether this release is the newest
 
-      - name: Is this the newest release?
-        id: release
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          latest=false
-          if [ "$REF_TYPE" = tag ] && printf '%s' "$REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            newest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-            if [ "$newest" = "$REF_NAME" ]; then latest=true; fi
-          fi
-          echo "latest=$latest" >>"$GITHUB_OUTPUT"
-          echo "newest release: ${newest:-none}, this ref: $REF_NAME, latest=$latest"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
@@ -77,7 +63,7 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=latest,enable=${{ steps.release.outputs.latest == 'true' }}
+            type=raw,value=latest,enable={{is_default_branch}}
             type=edge,branch=main
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}

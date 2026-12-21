@@ -389,8 +389,8 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
   build & push images to ghcr on tags/main (latest/semver/sha), CodeQL optional.
   As built: `.github/workflows/ci.yml` (make lint, vet with integration tag, `go test -race`, integration tests against a
   postgres service, govulncheck, web lint/typecheck/test/build on Node 22, docker build + smoke run of both images),
-  `release.yml` (buildx linux/amd64+arm64 → `ghcr.io/finn-freitag/modelbox-{dashboard,node}`, tags `X.Y.Z`/`X.Y` on
-  `v*` tags plus `latest` when the tag is the newest `vX.Y.Z` release, `edge` on main, `sha-<short>` always;
+  `release.yml` (buildx linux/amd64+arm64 → `ghcr.io/finn-freitag/modelbox-{dashboard,node}`, tags `latest` and `edge`
+  on main, `X.Y.Z`/`X.Y` on `v*` tags (never `latest`), `sha-<short>` always;
   provenance + SBOM; `packages: write` only in that job), `e2e.yml` (manual + nightly `scripts/e2e.sh`; random admin
   password, secrets masked and scrubbed from the uploaded log), Dependabot for gomod, npm, docker, docker-compose, github-actions. All actions
   pinned to commit SHAs.
