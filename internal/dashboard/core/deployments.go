@@ -168,7 +168,8 @@ func (c *Core) schedulerNodes(ctx context.Context, q *store.Q) ([]scheduler.Node
 	for _, n := range nodes {
 		byID[n.ID] = n
 		sn := scheduler.Node{ID: n.ID, Name: n.Name, Online: c.Online(n.ID), Revoked: n.Revoked(),
-			Capacity: NodeCapacity(n), Reserved: reserved[n.ID], DiskFree: n.Usage.DiskFreeBytes, HasGPU: len(n.Hardware.GPUs) > 0}
+			Capacity: NodeCapacity(n), Reserved: reserved[n.ID], DiskFree: n.Usage.DiskFreeBytes, HasGPU: len(n.Hardware.GPUs) > 0,
+			RAMOvercommit: c.RAMOvercommit(n)}
 		if sn.DiskFree == 0 {
 			sn.DiskFree = n.Hardware.DiskFreeBytes
 		}

@@ -7,6 +7,7 @@ import type {
   ApiKey,
   ApiKeyCreate,
   ApiKeyCreated,
+  ApiKeyUpdate,
   AuditPage,
   CatalogResponse,
   Deployment,
@@ -145,6 +146,8 @@ export const api = {
 
   apiKeys: (all = false) => request<{ api_keys: ApiKey[] }>('GET', `/api-keys${buildQuery({ all })}`).then((r) => r.api_keys),
   createApiKey: (req: ApiKeyCreate) => request<ApiKeyCreated>('POST', '/api-keys', req),
+  updateApiKey: (id: string, req: ApiKeyUpdate) => request<{ api_key: ApiKey }>('PATCH', `/api-keys/${enc(id)}`, req).then((r) => r.api_key),
+  rotateApiKey: (id: string) => request<ApiKeyCreated>('POST', `/api-keys/${enc(id)}/rotate`),
   deleteApiKey: (id: string) => request<void>('DELETE', `/api-keys/${enc(id)}`),
 
   users: () => request<{ users: User[] }>('GET', '/users').then((r) => r.users),

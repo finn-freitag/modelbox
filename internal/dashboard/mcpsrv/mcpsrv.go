@@ -385,6 +385,7 @@ func (s *Server) call(ctx context.Context, pi principalInfo, tool string, ms []c
 		return toolError(err)
 	}
 	defer release()
+	ctx = gateway.WithCaller(ctx, pi.p)
 	start := time.Now()
 	res, prompt, completion, err := s.run(ctx, m, tool, &a)
 	if s.GW.Usage != nil {

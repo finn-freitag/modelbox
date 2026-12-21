@@ -26,12 +26,18 @@ function SettingsForm({ initial }: { initial: Settings }) {
   const [conc, setConc] = useState(String(initial.default_concurrency_per_key ?? 0))
   const [userConc, setUserConc] = useState(String(initial.max_concurrency_per_user ?? 0))
   const [maxKeys, setMaxKeys] = useState(String(initial.max_api_keys_per_user ?? 0))
+  const [overcommit, setOvercommit] = useState(String(initial.default_ram_overcommit ?? 1))
+  const [maxQueue, setMaxQueue] = useState(String(initial.max_queue_per_model ?? 0))
+  const [queueTimeout, setQueueTimeout] = useState(String(initial.queue_timeout_seconds ?? 0))
   const maxBytes = parseBytes(maxIn)
   const maxErr = maxBytes === null || maxBytes < 1024 || maxBytes > 268435456 ? 'Between 1K and 256M' : undefined
   const rateErr = !/^\d+$/.test(rate) ? 'Whole number, 0 = unlimited' : undefined
   const concErr = !/^\d+$/.test(conc) || Number(conc) > 1000 ? '0–1000, 0 = unlimited' : undefined
   const userConcErr = !/^\d+$/.test(userConc) || Number(userConc) > 10000 ? '0–10000, 0 = unlimited' : undefined
   const maxKeysErr = !/^\d+$/.test(maxKeys) || Number(maxKeys) > 10000 ? '0–10000, 0 = unlimited' : undefined
+  const overcommitErr = !/^\d+(\.\d+)?$/.test(overcommit) || Number(overcommit) < 1 || Number(overcommit) > 4 ? '1–4, 1 = no overcommit' : undefined
+  const maxQueueErr = !/^\d+$/.test(maxQueue) || Number(maxQueue) > 100000 ? '0–100000, 0 = unlimited' : undefined
+  const queueTimeoutErr = !/^\d+$/.test(queueTimeout) || Number(queueTimeout) > 86400 ? '0–86400 seconds' : undefined
   const save = useAction((s: Settings) => api.updateSettings(s), {
     invalidate: [qk.settings, qk.me],
     success: 'Settings saved',
@@ -44,8 +50,11 @@ function SettingsForm({ initial }: { initial: Settings }) {
     Number(rate) !== initial.default_rate_limit_per_minute ||
     Number(conc) !== initial.default_concurrency_per_key ||
     Number(userConc) !== initial.max_concurrency_per_user ||
-    Number(maxKeys) !== initial.max_api_keys_per_user
-  const invalid = !!maxErr || !!rateErr || !!concErr || !!userConcErr || !!maxKeysErr
+    Number(maxKeys) !== initial.max_api_keys_per_user ||
+    Number(overcommit) !== initial.default_ram_overcommit ||
+    Number(maxQueue) !== initial.max_queue_per_model ||
+    Number(queueTimeout) !== initial.queue_timeout_seconds
+  const invalid = !!maxErr || !!rateErr || !!concErr || !!userConcErr || !!maxKeysErr || !!overcommitErr || !!maxQueueErr || !!queueTimeoutErr
   return (
     <form
       className="stack"
@@ -60,6 +69,9 @@ function SettingsForm({ initial }: { initial: Settings }) {
             default_concurrency_per_key: Number(conc),
             max_concurrency_per_user: Number(userConc),
             max_api_keys_per_user: Number(maxKeys),
+            default_ram_overcommit: Number(overcommit),
+            max_queue_per_model: Number(maxQueue),
+            queue_timeout_seconds: Number(queueTimeout),
           })
       }}
     >
@@ -98,6 +110,27 @@ function SettingsForm({ initial }: { initial: Settings }) {
           </Field>
           <Field label="API keys per user" hint="Maximum keys a non-admin user may own. Non-admins can only set key rate limits up to the default. 0 = unlimited." error={maxKeysErr}>
             <input value={maxKeys} inputMode="numeric" onChange={(e) => setMaxKeys(e.target.value)} />
+          </Field>
+        </div>
+      </Card>
+      <Card title="Scheduling and queueing">
+        <p className="muted small">
+          Requests beyond what a model's node processes in parallel (its <code>num_parallel</code> + 1) wait here on the dashboard and are served round robin
+          between API keys, so one busy client cannot starve the others.
+        </p>
+        <div className="grid-2">
+          <Field
+            label="RAM overcommit ratio"
+            hint="Deployments on a node may reserve up to this multiple of its RAM; idle models are unloaded by the driver. Each model must still fit alone. Nodes can override it. 1 = no overcommit."
+            error={overcommitErr}
+          >
+            <input value={overcommit} inputMode="decimal" onChange={(e) => setOvercommit(e.target.value)} />
+          </Field>
+          <Field label="Max. queued requests per model" hint="Further requests get 429 (busy). 0 = unlimited." error={maxQueueErr}>
+            <input value={maxQueue} inputMode="numeric" onChange={(e) => setMaxQueue(e.target.value)} />
+          </Field>
+          <Field label="Max. queue wait (seconds)" hint="Waiting longer for a free slot answers 429. 0 = only the inference timeout." error={queueTimeoutErr}>
+            <input value={queueTimeout} inputMode="numeric" onChange={(e) => setQueueTimeout(e.target.value)} />
           </Field>
         </div>
       </Card>

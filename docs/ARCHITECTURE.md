@@ -144,6 +144,13 @@ keep_alive, use_mmap, main_gpu` + `map<string,string> extra` (values via `option
   pick healthy node with matching driver + enough free budget (limits − sum of reservations of deployments on node),
   prefer GPU nodes when template `prefers_gpu`, otherwise most free RAM. Explicit node choice allowed for installers.
   Rejections return human-readable reasons.
+- **RAM overcommit** (as built): reservations on a node may add up to `ram_overcommit` × its RAM budget (node limit
+  `limits.ram_overcommit`, dashboard-only and never pushed to the agent; else setting `default_ram_overcommit`,
+  default 1 = none, max 4). Every single deployment must still fit into the RAM budget alone; VRAM and disk are
+  never overcommitted. Rationale: drivers unload idle models (keep_alive, `OLLAMA_MAX_LOADED_MODELS`), so the sum of
+  all installed models rarely needs to be resident at once; a request for a model that does not fit next to the
+  loaded ones waits until the driver unloaded others (first-token latency includes the load). The node view reports
+  `ram_overcommit` and `schedulable_ram_bytes`. `num_ctx` request ceilings use the real RAM budget.
 
 ## 5. Model templates / catalog (internal/catalog, templates/)
 
@@ -218,7 +225,10 @@ Auth:
   scope = list of deployment ids or "all my models", optional expiry, optional rate limit (req/min), last_used_at.
   Effective access = key scope ∩ owner's current grants (re-evaluated per request; role downgrade takes effect immediately).
   Accepted as `Authorization: Bearer mbx_...` (also `x-api-key` header for SDK compat). Never in URLs.
-- Audit log table: logins, key create/delete, deploy/undeploy, role changes, node enroll/revoke, settings.
+- As built, keys can be edited (`PATCH /api/v1/api-keys/{id}`: name, scopes, models, expiry, rate limit; validated
+  against the key owner's role and grants; streams of the key are closed when its access narrowed) and rotated
+  (`POST .../rotate`: new secret shown once, the old one stops working at once). Sessions only, own keys or any for admins.
+- Audit log table: logins, key create/update/rotate/delete, deploy/undeploy, role changes, node enroll/revoke, settings.
 - Usage table: per key + deployment: requests, prompt/completion tokens, errors, latency (aggregated per hour).
 
 ## 7. Public inference APIs (all require API key)
@@ -247,7 +257,16 @@ Each deployment has a URL-safe unique **slug** (e.g. `gemma4-e4b` or user-chosen
    `/mcp` (aggregate) exposes the same tools with a `model` argument limited to the key's accessible models + a
    `list_models` tool. Auth via bearer API key (`auth.RequireBearerToken`), Origin validation, request size limits.
    Binary input: base64 field with size cap (default 20 MiB) or `url` only if admin enables fetching (default off, SSRF!).
-4. Errors: OpenAI-style `{error:{message,type,code}}` on `/v1`; `{error, code}` elsewhere (stable codes, central mapping,
+4. **Request queueing** (as built, `gateway.Queue`): every call to a node waits for one of the deployment's slots =
+   effective `num_parallel` of its node (admin limit, else reported ceiling, else 1; whisper.cpp always 1) + 1 (one
+   request queued in the backend so it never idles for a network round trip). Waiting happens on the dashboard,
+   not in the backend's FIFO: when a slot frees, the waiter whose caller (API key; user for web sessions) runs
+   the fewest requests on that model goes next, then the caller served least recently, then arrival order — a batch
+   client cannot starve interactive ones. `max_queue_per_model` (default 200) and `queue_timeout_seconds` (default
+   300; the inference timeout still applies) bound the queue, both answer `429` with `Retry-After`. The slot is held
+   until the response body is closed. In-memory, single dashboard instance. Deployments report
+   `load{in_flight, queued}` to installers and admins.
+5. Errors: OpenAI-style `{error:{message,type,code}}` on `/v1`; `{error, code}` elsewhere (stable codes, central mapping,
    internal errors hidden + logged with request id). Header `X-Request-Id` on every response.
 
 ## 8. Management API (`/api/v1`, session cookie or admin/installer API key with `manage` scope)

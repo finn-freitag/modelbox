@@ -52,6 +52,7 @@ type Gateway struct {
 	Cfg       *config.Config
 	Log       *slog.Logger
 	Usage     *Usage
+	Queue     *Queue
 	limiter   *auth.Limiter
 	KeepAlive time.Duration // SSE keep-alive interval (default 15s)
 
@@ -61,7 +62,14 @@ type Gateway struct {
 
 // New returns a gateway.
 func New(c *core.Core, nodes Doer, cfg *config.Config, log *slog.Logger, usage *Usage) *Gateway {
-	return &Gateway{Core: c, Nodes: nodes, Cfg: cfg, Log: log, Usage: usage, limiter: auth.NewLimiter(), KeepAlive: 15 * time.Second, inflight: map[string]int{}}
+	g := &Gateway{Core: c, Nodes: nodes, Cfg: cfg, Log: log, Usage: usage, Queue: NewQueue(), limiter: auth.NewLimiter(), KeepAlive: 15 * time.Second, inflight: map[string]int{}}
+	if c != nil {
+		c.LoadStats = func(id string) (int, int) {
+			s := g.Queue.Stats(id)
+			return s.InFlight, s.Queued
+		}
+	}
+	return g
 }
 
 // limitKey is the rate/concurrency limiting key of a principal: the API
@@ -225,7 +233,36 @@ func nodeErr(resp *http.Response) error {
 	return apierr.New(apierr.UpstreamError, "backend error (HTTP %d)", resp.StatusCode)
 }
 
+// post waits for a backend slot of the deployment (see Queue) and sends the
+// request to its node. The slot is released when the response body is
+// closed (or on error).
 func (g *Gateway) post(ctx context.Context, m core.Model, path, contentType string, body io.Reader) (*http.Response, error) {
+	set := g.Core.Settings()
+	release, err := g.Queue.Acquire(ctx, m.D.ID, callerFrom(ctx), Slots(m), set.MaxQueuePerModel, time.Duration(set.QueueTimeoutSeconds)*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := g.send(ctx, m, path, contentType, body)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	resp.Body = &releaseBody{ReadCloser: resp.Body, release: release}
+	return resp, nil
+}
+
+type releaseBody struct {
+	io.ReadCloser
+	release func()
+}
+
+func (b *releaseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.release()
+	return err
+}
+
+func (g *Gateway) send(ctx context.Context, m core.Model, path, contentType string, body io.Reader) (*http.Response, error) {
 	resp, err := g.Nodes.Do(ctx, nodeclient.Request{Node: m.N, DeploymentID: m.D.ID, Driver: m.D.Driver, Path: path, Body: body, ContentType: contentType})
 	if err != nil {
 		switch {

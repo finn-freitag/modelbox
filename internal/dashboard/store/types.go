@@ -54,6 +54,11 @@ type Limits struct {
 	MaxLoadedModels int32 `json:"max_loaded_models"`
 	NumParallel     int32 `json:"num_parallel"`
 	CPUThreads      int32 `json:"cpu_threads"`
+	// RAMOvercommit is a dashboard-only scheduling setting (never sent to
+	// nodes, unused in ceilings): reservations may add up to this multiple
+	// of the RAM budget. 0 = use the instance default
+	// (Settings.DefaultRAMOvercommit).
+	RAMOvercommit float64 `json:"ram_overcommit,omitempty"`
 }
 
 // GPU is a GPU reported by a node.
@@ -263,13 +268,23 @@ type Settings struct {
 	// MaxAPIKeysPerUser caps the number of API keys a non-admin user may
 	// own; 0 = unlimited.
 	MaxAPIKeysPerUser int `json:"max_api_keys_per_user"`
+	// DefaultRAMOvercommit is the ratio of reserved to available RAM the
+	// scheduler allows on nodes without an own ram_overcommit (1 = none).
+	DefaultRAMOvercommit float64 `json:"default_ram_overcommit"`
+	// MaxQueuePerModel caps the requests waiting for a model's backend
+	// slots on the dashboard; further requests get 429. 0 = unlimited.
+	MaxQueuePerModel int `json:"max_queue_per_model"`
+	// QueueTimeoutSeconds bounds how long a request waits for a backend
+	// slot before it fails with 429; 0 = only the inference timeout.
+	QueueTimeoutSeconds int `json:"queue_timeout_seconds"`
 }
 
 // DefaultSettings are used until an admin saves settings (and for fields
 // missing from saved settings).
 func DefaultSettings() Settings {
 	return Settings{AllowCustomModels: false, AllowURLFetch: false, MaxBinaryInputBytes: 10 << 20,
-		DefaultRateLimitPerMinute: 120, DefaultConcurrencyPerKey: 4, MaxConcurrencyPerUser: 8, MaxAPIKeysPerUser: 20}
+		DefaultRateLimitPerMinute: 120, DefaultConcurrencyPerKey: 4, MaxConcurrencyPerUser: 8, MaxAPIKeysPerUser: 20,
+		DefaultRAMOvercommit: 1, MaxQueuePerModel: 200, QueueTimeoutSeconds: 300}
 }
 
 // TruncateUTF8 returns s (made valid UTF-8) cut to at most n bytes at a rune

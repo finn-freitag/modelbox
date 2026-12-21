@@ -11,7 +11,7 @@ import { formatBytes, formatRelative, percent } from '../lib/format'
 
 export function Deployments() {
   const { me, can } = useAuth()
-  const deps = useDeployments()
+  const deps = useDeployments(true, 10_000)
   const [q, setQ] = useState('')
   const [scope, setScope] = useState<'all' | 'mine'>('all')
   const [edit, setEdit] = useState<Deployment | null>(null)
@@ -113,6 +113,11 @@ export function Deployments() {
                         </div>
                       )}
                       {d.status.message && d.status.phase !== 'ready' && <div className="muted small status-msg">{d.status.message}</div>}
+                      {d.load && (d.load.in_flight > 0 || d.load.queued > 0) && (
+                        <div className="muted small" title="Requests running on the backend / waiting on the dashboard for a free slot">
+                          {d.load.in_flight} running{d.load.queued > 0 && ` · ${d.load.queued} queued`}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <span className={`node-dot ${d.node_online === false ? 'off' : 'on'}`} aria-hidden />

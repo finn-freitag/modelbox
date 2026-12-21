@@ -563,7 +563,23 @@ func ValidateLimits(l, ceil store.Limits, hw store.Hardware) error {
 			return apierr.New(apierr.Validation, "%s exceeds the detected hardware (%d)", x.name, x.hw)
 		}
 	}
+	if r := l.RAMOvercommit; r != 0 && (r < 1 || r > MaxRAMOvercommit) {
+		return apierr.New(apierr.Validation, "ram_overcommit must be 0 (instance default) or between 1 and %g", float64(MaxRAMOvercommit))
+	}
 	return nil
+}
+
+// MaxRAMOvercommit is the highest allowed RAM overcommit ratio.
+const MaxRAMOvercommit = 4
+
+// RAMOvercommit is the effective RAM overcommit ratio of a node: its own
+// setting, else the instance default, never below 1.
+func (c *Core) RAMOvercommit(n *store.Node) float64 {
+	r := n.Limits.RAMOvercommit
+	if r == 0 {
+		r = c.Settings().DefaultRAMOvercommit
+	}
+	return max(r, 1)
 }
 
 // UpdateNode renames a node or sets limits (admin) and pushes SetLimits.
@@ -590,7 +606,11 @@ func (c *Core) UpdateNode(ctx context.Context, a Actor, id string, in NodeUpdate
 		if err := ValidateLimits(*in.Limits, n.Ceilings, n.Hardware); err != nil {
 			return nil, err
 		}
-		limitsChanged = *in.Limits != n.Limits
+		// ram_overcommit is dashboard-only: nodes only need SetLimits when
+		// a pushed limit changed.
+		pushed, old := *in.Limits, n.Limits
+		pushed.RAMOvercommit, old.RAMOvercommit = 0, 0
+		limitsChanged = pushed != old
 		n.Limits = *in.Limits
 	}
 	if err := c.Store.Q().UpdateNodeSettings(ctx, id, n.Name, n.Limits); err != nil {

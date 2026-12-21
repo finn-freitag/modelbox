@@ -350,6 +350,43 @@ paths:
   /api/v1/api-keys/{id}:
     parameters:
       - $ref: "#/components/parameters/ID"
+    patch:
+      tags: [api-keys]
+      operationId: updateApiKey
+      summary: Edit an API key (own keys, or any key for admins; session only). The secret is unchanged.
+      description: |
+        Absent fields stay unchanged. `expires_at: null` removes the expiry, `rate_limit_per_minute: null` the key's own
+        rate limit (the instance default applies). Scopes and deployments are validated against the key **owner**
+        (same rules as on creation). Event streams opened with the key are closed when its access was narrowed.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 100 }
+                scopes: { type: array, minItems: 1, items: { type: string, enum: [inference, mcp, manage] } }
+                all_models: { type: boolean }
+                deployment_ids: { type: array, items: { type: string, format: uuid } }
+                expires_at: { type: [string, "null"], format: date-time }
+                rate_limit_per_minute: { type: [integer, "null"], minimum: 1, maximum: 100000 }
+      responses:
+        "200":
+          description: Updated key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_key]
+                properties:
+                  api_key: { $ref: "#/components/schemas/ApiKey" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
     delete:
       tags: [api-keys]
       operationId: deleteApiKey
@@ -358,6 +395,25 @@ paths:
         - $ref: "#/components/parameters/CSRFHeader"
       responses:
         "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/api-keys/{id}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [api-keys]
+      operationId: rotateApiKey
+      summary: Replace the secret of an API key; the old secret stops working immediately. The new one is returned exactly once.
+      description: Own keys, or any key for admins; session only. Name, scopes, models and limits are kept.
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      responses:
+        "200":
+          description: Key with its new secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKeyCreated" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -1563,6 +1619,14 @@ components:
         max_loaded_models: { type: integer, minimum: 0 }
         num_parallel: { type: integer, minimum: 0 }
         cpu_threads: { type: integer, minimum: 0 }
+        ram_overcommit:
+          type: number
+          minimum: 0
+          maximum: 4
+          description: |
+            Effective limits only (dashboard-side, never sent to the node): reservations of deployments on the node may
+            add up to this multiple of its RAM budget; each deployment must still fit into the RAM budget alone.
+            0 or absent = instance default (`default_ram_overcommit`).
     Resources:
       type: object
       properties:
@@ -1851,6 +1915,15 @@ components:
         created_by_email: { type: string, description: Omitted for callers below installer. }
         revision: { type: integer, format: int64 }
         status: { $ref: "#/components/schemas/DeploymentStatus" }
+        load:
+          type: object
+          description: |
+            Current request load (installers and admins only): `in_flight` requests sent to the backend, `queued`
+            requests waiting on the dashboard for a free slot (slots = node num_parallel + 1, served round robin
+            between API keys / users).
+          properties:
+            in_flight: { type: integer }
+            queued: { type: integer }
         can_edit: { type: boolean, description: Whether the caller may edit/delete this deployment. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -1998,6 +2071,11 @@ components:
         reserved:
           description: Sum of requirements of deployments on this node.
           $ref: "#/components/schemas/Resources"
+        ram_overcommit: { type: number, description: Effective RAM overcommit ratio (node setting, else instance default). }
+        schedulable_ram_bytes:
+          type: integer
+          format: int64
+          description: RAM that reservations may use (capacity.ram_bytes × ram_overcommit).
         deployment_count: { type: integer }
         revision: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
@@ -2071,6 +2149,27 @@ components:
           maximum: 10000
           default: 20
           description: Maximum API keys a non-admin user may own; 0 = unlimited.
+        default_ram_overcommit:
+          type: number
+          minimum: 1
+          maximum: 4
+          default: 1
+          description: |
+            Ratio of reserved to available RAM the scheduler allows on nodes without an own `ram_overcommit`
+            (1 = no overcommit). Useful because the driver unloads idle models (keep_alive, max loaded models); a
+            request for a model that does not fit next to the loaded ones waits until the driver unloaded others.
+        max_queue_per_model:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          default: 200
+          description: Requests that may wait on the dashboard for a free backend slot of one model; more get `429`. 0 = unlimited.
+        queue_timeout_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          default: 300
+          description: Longest wait for a backend slot before `429`; 0 = only the inference timeout applies.
     AuditEntry:
       type: object
       required: [id, at, action]

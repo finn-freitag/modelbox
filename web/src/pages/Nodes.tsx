@@ -207,7 +207,11 @@ function NodeCard({ n, admin, onEdit, onRevoke, onReenroll, onDelete }: { n: Nod
         </div>
         <div>
           <h3 className="meters-title">Scheduling budget (reserved / limit)</h3>
-          <Meter label="RAM" used={res.ram_bytes ?? 0} total={cap.ram_bytes ?? 0} />
+          <Meter
+            label={(n.ram_overcommit ?? 1) > 1 ? `RAM (${n.ram_overcommit}× overcommit of ${formatBytes(cap.ram_bytes)})` : 'RAM'}
+            used={res.ram_bytes ?? 0}
+            total={n.schedulable_ram_bytes ?? cap.ram_bytes ?? 0}
+          />
           {(cap.vram_bytes ?? 0) > 0 && <Meter label="VRAM" used={res.vram_bytes ?? 0} total={cap.vram_bytes ?? 0} />}
           <Meter label="Disk" used={res.disk_bytes ?? 0} total={cap.disk_bytes ?? 0} />
         </div>
@@ -394,6 +398,12 @@ const LIMIT_FIELDS: { key: keyof NodeLimits; label: string; bytes: boolean; hint
   { key: 'max_loaded_models', label: 'Max. loaded models', bytes: false, hint: 'Models kept in memory at the same time.' },
   { key: 'num_parallel', label: 'Parallel requests per model', bytes: false, hint: 'Concurrent requests per loaded model.' },
   { key: 'cpu_threads', label: 'CPU threads', bytes: false, hint: 'Upper bound for num_thread.' },
+  {
+    key: 'ram_overcommit',
+    label: 'RAM overcommit ratio',
+    bytes: false,
+    hint: 'Deployments may reserve up to this multiple of the RAM budget (1–4; idle models get unloaded). Empty = instance default. Dashboard only.',
+  },
 ]
 
 /** Bytes as a compact editable size ("48G", "1.5G"). */
@@ -424,6 +434,12 @@ function LimitsDialog({ n, onClose }: { n: Node; onClose: () => void }) {
     const raw = (vals[f.key] ?? '').trim()
     if (!raw) {
       parsed[f.key] = 0
+      continue
+    }
+    if (f.key === 'ram_overcommit') {
+      const r = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : NaN
+      if (!(r >= 1 && r <= 4)) errors[f.key] = 'Enter a ratio between 1 and 4'
+      parsed[f.key] = r
       continue
     }
     const v = f.bytes ? parseBytes(raw) : /^\d+$/.test(raw) ? Number(raw) : null
@@ -468,15 +484,15 @@ function LimitsDialog({ n, onClose }: { n: Node; onClose: () => void }) {
               error={errors[f.key]}
               hint={
                 <>
-                  {f.hint} {ceil > 0 ? `Ceiling: ${f.bytes ? formatBytes(ceil) : ceil}.` : 'No ceiling.'}
+                  {f.hint} {f.key === 'ram_overcommit' ? '' : ceil > 0 ? `Ceiling: ${f.bytes ? formatBytes(ceil) : ceil}.` : 'No ceiling.'}
                   {f.bytes && vals[f.key] && !errors[f.key] && ` = ${formatBytes(parsed[f.key])}`}
                 </>
               }
             >
               <input
                 value={vals[f.key] ?? ''}
-                inputMode={f.bytes ? 'text' : 'numeric'}
-                placeholder={f.bytes ? 'e.g. 16G' : 'unset'}
+                inputMode={f.bytes ? 'text' : f.key === 'ram_overcommit' ? 'decimal' : 'numeric'}
+                placeholder={f.bytes ? 'e.g. 16G' : f.key === 'ram_overcommit' ? 'instance default' : 'unset'}
                 onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })}
               />
             </Field>

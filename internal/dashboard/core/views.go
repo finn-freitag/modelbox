@@ -49,9 +49,11 @@ type DeploymentView struct {
 	CreatedByEmail string               `json:"created_by_email,omitempty"`
 	Revision       int64                `json:"revision"`
 	Status         DeploymentStatusView `json:"status"`
-	CanEdit        *bool                `json:"can_edit,omitempty"`
-	CreatedAt      time.Time            `json:"created_at"`
-	UpdatedAt      time.Time            `json:"updated_at"`
+	// Load is the current request load (installers and above only).
+	Load      *LoadView `json:"load,omitempty"`
+	CanEdit   *bool     `json:"can_edit,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // DeploymentView converts a deployment; p (optional) fills can_edit and,
@@ -78,6 +80,10 @@ func (c *Core) DeploymentView(d *store.Deployment, p *authz.Principal) Deploymen
 	if p != nil {
 		e := p.CanEditDeployment(DeploymentRef(d))
 		v.CanEdit = &e
+		if p.Role.AtLeast(authz.RoleInstaller) && c.LoadStats != nil {
+			in, q := c.LoadStats(d.ID)
+			v.Load = &LoadView{InFlight: in, Queued: q}
+		}
 		if !p.Role.AtLeast(authz.RoleInstaller) {
 			v.NodeID, v.NodeName, v.CreatedByEmail = "", "", ""
 			v.Grants = []string{}
@@ -95,29 +101,40 @@ func (c *Core) DeploymentView(d *store.Deployment, p *authz.Principal) Deploymen
 	return v
 }
 
+// LoadView is the request load of a deployment: requests sent to its
+// backend and requests waiting for a slot on the dashboard.
+type LoadView struct {
+	InFlight int `json:"in_flight"`
+	Queued   int `json:"queued"`
+}
+
 // NodeView is the API representation of a node.
 type NodeView struct {
-	ID              string              `json:"id"`
-	Name            string              `json:"name"`
-	Hostname        string              `json:"hostname"`
-	AdvertiseURL    string              `json:"advertise_url"`
-	AgentVersion    string              `json:"agent_version"`
-	Online          bool                `json:"online"`
-	Revoked         bool                `json:"revoked"`
-	ConnectedAt     *time.Time          `json:"connected_at"`
-	LastSeenAt      *time.Time          `json:"last_seen_at"`
-	CertNotAfter    *time.Time          `json:"cert_not_after"`
-	Hardware        store.Hardware      `json:"hardware"`
-	Drivers         []store.DriverInfo  `json:"drivers"`
-	Ceilings        store.Limits        `json:"ceilings"`
-	Limits          store.Limits        `json:"limits"`
-	Usage           store.NodeUsage     `json:"usage"`
-	LoadedModels    []store.LoadedModel `json:"loaded_models"`
-	Capacity        scheduler.Resources `json:"capacity"`
-	Reserved        scheduler.Resources `json:"reserved"`
-	DeploymentCount int                 `json:"deployment_count"`
-	Revision        int64               `json:"revision"`
-	CreatedAt       time.Time           `json:"created_at"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Hostname     string              `json:"hostname"`
+	AdvertiseURL string              `json:"advertise_url"`
+	AgentVersion string              `json:"agent_version"`
+	Online       bool                `json:"online"`
+	Revoked      bool                `json:"revoked"`
+	ConnectedAt  *time.Time          `json:"connected_at"`
+	LastSeenAt   *time.Time          `json:"last_seen_at"`
+	CertNotAfter *time.Time          `json:"cert_not_after"`
+	Hardware     store.Hardware      `json:"hardware"`
+	Drivers      []store.DriverInfo  `json:"drivers"`
+	Ceilings     store.Limits        `json:"ceilings"`
+	Limits       store.Limits        `json:"limits"`
+	Usage        store.NodeUsage     `json:"usage"`
+	LoadedModels []store.LoadedModel `json:"loaded_models"`
+	Capacity     scheduler.Resources `json:"capacity"`
+	Reserved     scheduler.Resources `json:"reserved"`
+	// RAMOvercommit is the effective overcommit ratio; SchedulableRAM =
+	// capacity.ram_bytes × ram_overcommit is what reservations may use.
+	RAMOvercommit   float64   `json:"ram_overcommit"`
+	SchedulableRAM  int64     `json:"schedulable_ram_bytes"`
+	DeploymentCount int       `json:"deployment_count"`
+	Revision        int64     `json:"revision"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // NodeView converts a node; deps are its deployments.
@@ -125,7 +142,8 @@ func (c *Core) NodeView(n *store.Node, deps []*store.Deployment) NodeView {
 	return NodeView{ID: n.ID, Name: n.Name, Hostname: n.Hostname, AdvertiseURL: n.AdvertiseURL, AgentVersion: n.AgentVersion,
 		Online: c.Online(n.ID), Revoked: n.Revoked(), ConnectedAt: n.ConnectedAt, LastSeenAt: n.LastSeenAt, CertNotAfter: n.CertNotAfter,
 		Hardware: n.Hardware, Drivers: n.Drivers, Ceilings: n.Ceilings, Limits: n.Limits, Usage: n.Usage, LoadedModels: n.LoadedModels,
-		Capacity: NodeCapacity(n), Reserved: NodeReserved(deps), DeploymentCount: len(deps), Revision: n.Revision, CreatedAt: n.CreatedAt}
+		Capacity: NodeCapacity(n), Reserved: NodeReserved(deps), RAMOvercommit: c.RAMOvercommit(n),
+		SchedulableRAM: scheduler.Schedulable(NodeCapacity(n).RAM, c.RAMOvercommit(n)), DeploymentCount: len(deps), Revision: n.Revision, CreatedAt: n.CreatedAt}
 }
 
 // ---------------------------------------------------------------- models (inference)

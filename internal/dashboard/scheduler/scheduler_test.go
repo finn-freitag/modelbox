@@ -51,6 +51,15 @@ func TestPlan(t *testing.T) {
 			node("b", 16*G, 100*G, func(n *Node) { n.Drivers = []Driver{{"whispercpp", false}} }),
 		}, "", []string{"driver whispercpp not available", "driver whispercpp unhealthy"}},
 		{"not enough RAM", req, []Node{node("a", 4*G, 100*G)}, "", []string{"not enough RAM (need 6G, free 4G of 4G)"}},
+		{"overcommit allows more reservations", req, []Node{
+			node("a", 16*G, 100*G, func(n *Node) { n.Reserved = Resources{RAM: 14 * G}; n.RAMOvercommit = 1.5 }),
+		}, "a", nil},
+		{"overcommit is bounded", req, []Node{
+			node("a", 16*G, 100*G, func(n *Node) { n.Reserved = Resources{RAM: 20 * G}; n.RAMOvercommit = 1.5 }),
+		}, "", []string{"free 4G of 24G with 1.5x overcommit"}},
+		{"overcommit never fits a model larger than RAM", Request{Driver: "ollama", Requirements: Resources{RAM: 20 * G, Disk: G}}, []Node{
+			node("a", 16*G, 100*G, func(n *Node) { n.RAMOvercommit = 2 }),
+		}, "", []string{"needs 20G, node has 16G"}},
 		{"disk budget", req, []Node{node("a", 16*G, 5*G)}, "", []string{"not enough disk budget"}},
 		{"actual free disk", req, []Node{node("a", 16*G, 100*G, func(n *Node) { n.DiskFree = 3 * G })}, "", []string{"not enough free disk space"}},
 		{"prefers gpu", Request{Driver: "ollama", Requirements: Resources{RAM: G, Disk: G}, PrefersGPU: true}, []Node{

@@ -73,6 +73,10 @@ type Core struct {
 	// or it was revoked/deleted (the node client drops cached connections).
 	OnNodeChanged func(nodeID string)
 
+	// LoadStats reports a deployment's requests running on its backend and
+	// waiting in the dashboard queue (set by the gateway; may be nil).
+	LoadStats func(deploymentID string) (inFlight, queued int)
+
 	createMu sync.Mutex // serializes scheduling decisions
 
 	locksMu   sync.Mutex
@@ -178,6 +182,18 @@ func (c *Core) UpdateSettings(ctx context.Context, a Actor, s store.Settings) (s
 	}
 	if s.MaxAPIKeysPerUser < 0 || s.MaxAPIKeysPerUser > 10000 {
 		return s, apierr.New(apierr.Validation, "max_api_keys_per_user must be between 0 and 10000")
+	}
+	if s.DefaultRAMOvercommit == 0 {
+		s.DefaultRAMOvercommit = 1
+	}
+	if s.DefaultRAMOvercommit < 1 || s.DefaultRAMOvercommit > MaxRAMOvercommit {
+		return s, apierr.New(apierr.Validation, "default_ram_overcommit must be between 1 and %g", float64(MaxRAMOvercommit))
+	}
+	if s.MaxQueuePerModel < 0 || s.MaxQueuePerModel > 100000 {
+		return s, apierr.New(apierr.Validation, "max_queue_per_model must be between 0 and 100000")
+	}
+	if s.QueueTimeoutSeconds < 0 || s.QueueTimeoutSeconds > 86400 {
+		return s, apierr.New(apierr.Validation, "queue_timeout_seconds must be between 0 and 86400")
 	}
 	if err := c.Store.Q().PutSettings(ctx, s); err != nil {
 		return s, err

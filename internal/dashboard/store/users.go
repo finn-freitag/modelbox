@@ -224,6 +224,21 @@ func (q *Q) GetAPIKey(ctx context.Context, id string) (*APIKey, error) {
 	return scanKey(q.q.QueryRow(ctx, `SELECT `+keyCols+` FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.id = $1`, id))
 }
 
+// UpdateAPIKey stores name, scopes, models, expiry and rate limit of k.
+func (q *Q) UpdateAPIKey(ctx context.Context, k *APIKey) error {
+	if k.DeploymentIDs == nil {
+		k.DeploymentIDs = []string{}
+	}
+	return notFoundIfZero(q.q.Exec(ctx, `UPDATE api_keys SET name = $2, scopes = $3, all_models = $4, deployment_ids = $5::uuid[],
+		expires_at = $6, rate_limit_per_minute = $7 WHERE id = $1`,
+		k.ID, k.Name, k.Scopes, k.AllModels, k.DeploymentIDs, k.ExpiresAt, k.RateLimitPerMinute))
+}
+
+// RotateAPIKey replaces the secret (prefix and hash) of a key.
+func (q *Q) RotateAPIKey(ctx context.Context, id, prefix, hash string) error {
+	return notFoundIfZero(q.q.Exec(ctx, `UPDATE api_keys SET prefix = $2, key_hash = $3 WHERE id = $1`, id, prefix, hash))
+}
+
 // DeleteAPIKey deletes a key.
 func (q *Q) DeleteAPIKey(ctx context.Context, id string) error {
 	return notFoundIfZero(q.q.Exec(ctx, `DELETE FROM api_keys WHERE id = $1`, id))

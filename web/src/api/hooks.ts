@@ -28,7 +28,8 @@ export const useModel = (slug: string) => useQuery({ queryKey: qk.model(slug), q
 export const useCatalog = (enabled = true) => useQuery({ queryKey: qk.catalog, queryFn: api.catalog, staleTime: 60_000, enabled })
 export const useTemplate = (id: string | undefined) =>
   useQuery({ queryKey: qk.template(id ?? ''), queryFn: () => api.template(id!), enabled: !!id, staleTime: 300_000 })
-export const useDeployments = (enabled = true) => useQuery({ queryKey: qk.deployments, queryFn: api.deployments, enabled })
+export const useDeployments = (enabled = true, refetchInterval: number | false = false) =>
+  useQuery({ queryKey: qk.deployments, queryFn: api.deployments, enabled, refetchInterval })
 export const useNodes = (enabled = true) => useQuery({ queryKey: qk.nodes, queryFn: api.nodes, enabled })
 export const useEnrollTokens = () => useQuery({ queryKey: qk.enrollTokens, queryFn: api.enrollTokens })
 export const useApiKeys = (all: boolean) => useQuery({ queryKey: qk.apiKeys(all), queryFn: () => api.apiKeys(all) })

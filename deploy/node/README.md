@@ -58,6 +58,11 @@ ceilings `MODELBOX_NODE_LIMITS_*`, Ollama settings, memory limits, GPU group ids
 
 - `OLLAMA_MAX_LOADED_MODELS` / `OLLAMA_NUM_PARALLEL` need a container restart to change. The compose file reports
   them as node ceilings, so dashboard limits cannot exceed them.
+- `OLLAMA_NUM_PARALLEL` (default 2) is how many requests one loaded model processes at once; the dashboard sends at
+  most that many + 1 per model and queues the rest fairly between API keys. Higher values raise throughput under
+  load (also on CPU, where batching helps) at the cost of a KV cache per slot: RAM grows by roughly
+  `num_parallel × num_ctx × per-token cache` (≈ 50–130 KiB per token with `OLLAMA_KV_CACHE_TYPE=q8_0`, model-dependent).
+  2–4 is a good range for office use; keep 1 on very small machines.
 - Health: `docker compose ps` shows the node healthcheck (`modelbox-node -healthcheck`, which queries
   `127.0.0.1:7445/healthz` inside the container).
 - Re-enroll: set a new `MODELBOX_NODE_ENROLL_TOKEN` and run `docker compose up -d`. Alternatively remove the

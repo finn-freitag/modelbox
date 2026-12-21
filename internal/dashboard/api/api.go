@@ -239,6 +239,7 @@ func (a *API) native(h inferHandler) http.Handler {
 			return
 		}
 		defer release()
+		r = r.WithContext(gateway.WithCaller(r.Context(), res.p))
 		inferenceBodyDeadline(w, r)
 		h(w, r, res.p, limit)
 	})
@@ -261,6 +262,7 @@ func (a *API) openai(h inferHandler) http.Handler {
 			return
 		}
 		defer release()
+		r = r.WithContext(gateway.WithCaller(r.Context(), res.p))
 		inferenceBodyDeadline(w, r)
 		h(w, r, res.p, res.key.RateLimitPerMinute)
 	})

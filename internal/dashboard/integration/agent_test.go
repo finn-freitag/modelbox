@@ -80,6 +80,8 @@ type agent struct {
 	recv    chan *modelboxv1.DashboardMessage
 	chats   atomic.Int32
 	lastReq atomic.Value // map[string]any of the last /api/chat body
+	// delay (ns) slows /api/chat down; active/maxActive count concurrent chats.
+	delay, active, maxActive atomic.Int64
 }
 
 func parseDER(b []byte) (*x509.Certificate, error) { return x509.ParseCertificate(b) }
@@ -117,6 +119,13 @@ func newAgent(t *testing.T, e *env, token string) *agent {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /d/ollama/api/chat", func(w http.ResponseWriter, r *http.Request) {
 		a.chats.Add(1)
+		n := a.active.Add(1)
+		defer a.active.Add(-1)
+		for m := a.maxActive.Load(); n > m && !a.maxActive.CompareAndSwap(m, n); m = a.maxActive.Load() {
+		}
+		if d := a.delay.Load(); d > 0 {
+			time.Sleep(time.Duration(d))
+		}
 		if r.Header.Get("X-Modelbox-Deployment") == "" {
 			http.Error(w, `{"error":"no deployment"}`, 400)
 			return

@@ -37,6 +37,8 @@ func (a *API) registerRoutes() {
 
 	a.handle("GET", "/api/v1/api-keys", a.mgmt(a.listKeys))
 	a.handle("POST", "/api/v1/api-keys", a.mgmt(a.createKey))
+	a.handle("PATCH", "/api/v1/api-keys/{id}", a.mgmt(a.updateKey))
+	a.handle("POST", "/api/v1/api-keys/{id}/rotate", a.mgmt(a.rotateKey))
 	a.handle("DELETE", "/api/v1/api-keys/{id}", a.mgmt(a.deleteKey))
 
 	a.handle("GET", "/api/v1/catalog", a.mgmt(a.catalog))
@@ -377,6 +379,70 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request, ac core.Actor) e
 	return nil
 }
 
+func (a *API) updateKey(w http.ResponseWriter, r *http.Request, ac core.Actor) error {
+	id := r.PathValue("id")
+	if err := validID(id); err != nil {
+		return err
+	}
+	// expires_at and rate_limit_per_minute: absent = unchanged, null = clear.
+	var req struct {
+		Name               *string         `json:"name"`
+		Scopes             []string        `json:"scopes"`
+		AllModels          *bool           `json:"all_models"`
+		DeploymentIDs      []string        `json:"deployment_ids"`
+		ExpiresAt          json.RawMessage `json:"expires_at"`
+		RateLimitPerMinute json.RawMessage `json:"rate_limit_per_minute"`
+	}
+	if err := httpx.DecodeJSON(w, r, a.Cfg.MaxBodyBytes, &req, true); err != nil {
+		return err
+	}
+	in := core.APIKeyUpdate{Name: req.Name, Scopes: req.Scopes, AllModels: req.AllModels, DeploymentIDs: req.DeploymentIDs}
+	if req.Scopes != nil && len(req.Scopes) == 0 {
+		return apierr.New(apierr.Validation, "at least one scope is required")
+	}
+	switch {
+	case len(req.ExpiresAt) == 0:
+	case string(req.ExpiresAt) == "null":
+		in.ClearExpiry = true
+	default:
+		var t time.Time
+		if err := json.Unmarshal(req.ExpiresAt, &t); err != nil {
+			return apierr.New(apierr.Validation, "expires_at must be an RFC 3339 time or null")
+		}
+		in.ExpiresAt = &t
+	}
+	switch {
+	case len(req.RateLimitPerMinute) == 0:
+	case string(req.RateLimitPerMinute) == "null":
+		in.ClearRateLimit = true
+	default:
+		var n int
+		if err := json.Unmarshal(req.RateLimitPerMinute, &n); err != nil {
+			return apierr.New(apierr.Validation, "rate_limit_per_minute must be an integer or null")
+		}
+		in.RateLimitPerMinute = &n
+	}
+	k, err := a.Core.UpdateAPIKey(r.Context(), ac, id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"api_key": k})
+	return nil
+}
+
+func (a *API) rotateKey(w http.ResponseWriter, r *http.Request, ac core.Actor) error {
+	id := r.PathValue("id")
+	if err := validID(id); err != nil {
+		return err
+	}
+	k, secret, err := a.Core.RotateAPIKey(r.Context(), ac, id)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"api_key": k, "secret": secret})
+	return nil
+}
+
 func (a *API) deleteKey(w http.ResponseWriter, r *http.Request, ac core.Actor) error {
 	id := r.PathValue("id")
 	if err := validID(id); err != nil {
@@ -682,7 +748,9 @@ func (a *API) getSettings(w http.ResponseWriter, r *http.Request, ac core.Actor)
 }
 
 func (a *API) putSettings(w http.ResponseWriter, r *http.Request, ac core.Actor) error {
-	var s store.Settings
+	// Start from the current settings so clients that do not know newer
+	// fields keep their values.
+	s := a.Core.Settings()
 	if err := httpx.DecodeJSON(w, r, a.Cfg.MaxBodyBytes, &s, true); err != nil {
 		return err
 	}

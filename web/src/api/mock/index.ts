@@ -7,6 +7,7 @@ import type { Method } from '../client'
 import type {
   ApiKey,
   ApiKeyCreate,
+  ApiKeyUpdate,
   ApiKeyCreated,
   CatalogResponse,
   Deployment,
@@ -454,6 +455,26 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
     keys = [k, ...keys]
     return ok<ApiKeyCreated>({ api_key: k, secret })
   }
+  if ((r = m(/^\/api-keys\/([^/]+)$/)) && method === 'PATCH') {
+    const u = need('user')
+    const k = byId(keys, r[1], 'API key')
+    if (k.user_id !== u.id && u.role !== 'admin') fail(404, 'not_found', 'API key not found')
+    const req = b as unknown as ApiKeyUpdate
+    if (req.name !== undefined && !req.name.trim()) fail(400, 'validation', 'name is required')
+    if (req.scopes && !req.scopes.length) fail(400, 'validation', 'at least one scope is required')
+    const next: ApiKey = { ...k, ...req, name: req.name?.trim() ?? k.name }
+    keys = keys.map((x) => (x.id === k.id ? next : x))
+    return ok({ api_key: next })
+  }
+  if ((r = m(/^\/api-keys\/([^/]+)\/rotate$/)) && method === 'POST') {
+    const u = need('user')
+    const k = byId(keys, r[1], 'API key')
+    if (k.user_id !== u.id && u.role !== 'admin') fail(404, 'not_found', 'API key not found')
+    const secret = `mbx_${rand(43)}`
+    const next: ApiKey = { ...k, prefix: secret.slice(0, 12) }
+    keys = keys.map((x) => (x.id === k.id ? next : x))
+    return ok<ApiKeyCreated>({ api_key: next, secret })
+  }
   if ((r = m(/^\/api-keys\/([^/]+)$/)) && method === 'DELETE') {
     const u = need('user')
     const k = byId(keys, r[1], 'API key')
@@ -505,7 +526,7 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
       return ok(settings)
     }
     need('admin')
-    settings = { ...(b as unknown as Settings) }
+    settings = { ...settings, ...(b as unknown as Settings) }
     return ok(settings)
   }
   if (method === 'GET' && path === '/audit') {

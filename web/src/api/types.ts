@@ -109,6 +109,16 @@ export interface ApiKeyCreate {
   rate_limit_per_minute?: number | null
 }
 
+/** PATCH body: absent = unchanged, null = clear (expiry / own rate limit). */
+export interface ApiKeyUpdate {
+  name?: string
+  scopes?: ApiKeyScope[]
+  all_models?: boolean
+  deployment_ids?: string[]
+  expires_at?: string | null
+  rate_limit_per_minute?: number | null
+}
+
 export interface ApiKeyCreated {
   api_key: ApiKey
   secret: string
@@ -204,6 +214,8 @@ export interface Deployment {
   created_by_email?: string
   revision: number
   status: DeploymentStatus
+  /** Request load (installers and admins only). */
+  load?: { in_flight: number; queued: number }
   can_edit?: boolean
   created_at: string
   updated_at?: string
@@ -267,6 +279,8 @@ export interface NodeLimits {
   max_loaded_models?: number
   num_parallel?: number
   cpu_threads?: number
+  /** Dashboard-only: reservations may reach this multiple of the RAM budget; 0/absent = instance default. */
+  ram_overcommit?: number
 }
 
 export interface Gpu {
@@ -324,6 +338,8 @@ export interface Node {
   loaded_models?: LoadedModel[]
   capacity?: Resources
   reserved?: Resources
+  ram_overcommit?: number
+  schedulable_ram_bytes?: number
   deployment_count?: number
   revision?: number
   created_at: string
@@ -368,6 +384,9 @@ export interface Settings {
   default_concurrency_per_key: number
   max_concurrency_per_user: number
   max_api_keys_per_user: number
+  default_ram_overcommit: number
+  max_queue_per_model: number
+  queue_timeout_seconds: number
 }
 
 export interface AuditEntry {

@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { KeyRound, Plus, Trash2 } from 'lucide-react'
+import { KeyRound, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
 import { qk, useAction, useApiKeys, useModels } from '../api/hooks'
-import type { ApiKey, ApiKeyCreated, ApiKeyScope } from '../api/types'
+import type { ApiKey, ApiKeyCreated, ApiKeyScope, ApiKeyUpdate } from '../api/types'
 import { useAuth } from '../auth'
 import { Badge, Confirm, Empty, ErrorBox, Field, Modal, OneTimeSecret, PageHead, Segmented, Skeleton } from '../components/ui'
 import { formatDateTime, formatRelative } from '../lib/format'
@@ -31,6 +31,16 @@ export function ApiKeys() {
   const models = useModels()
   const [creating, setCreating] = useState(params.get('new') === '1')
   const [del, setDel] = useState<ApiKey | null>(null)
+  const [edit, setEdit] = useState<ApiKey | null>(null)
+  const [rotate, setRotate] = useState<ApiKey | null>(null)
+  const [rotated, setRotated] = useState<ApiKeyCreated | null>(null)
+  const doRotate = useAction((k: ApiKey) => api.rotateApiKey(k.id), {
+    invalidate: [qk.apiKeys(false), qk.apiKeys(true)],
+    onSuccess: (r) => {
+      setRotate(null)
+      setRotated(r)
+    },
+  })
   const remove = useAction((k: ApiKey) => api.deleteApiKey(k.id), {
     invalidate: [qk.apiKeys(false), qk.apiKeys(true)],
     success: 'API key revoked',
@@ -141,6 +151,12 @@ export function ApiKeys() {
                       </td>
                       <td className="small">{formatRelative(k.last_used_at)}</td>
                       <td className="actions">
+                        <button className="icon-btn" aria-label={`Edit ${k.name}`} title="Edit" onClick={() => setEdit(k)}>
+                          <Pencil size={16} />
+                        </button>
+                        <button className="icon-btn" aria-label={`Rotate secret of ${k.name}`} title="Rotate secret" onClick={() => setRotate(k)}>
+                          <RefreshCw size={16} />
+                        </button>
                         <button className="icon-btn icon-danger" aria-label={`Revoke ${k.name}`} title="Revoke" onClick={() => setDel(k)}>
                           <Trash2 size={16} />
                         </button>
@@ -153,7 +169,34 @@ export function ApiKeys() {
           </div>
         </div>
       )}
-      {creating && <CreateKeyDialog onClose={closeCreate} />}
+      {creating && <KeyDialog onClose={closeCreate} />}
+      {edit && <KeyDialog key={edit.id} existing={edit} onClose={() => setEdit(null)} />}
+      {rotate && (
+        <Confirm
+          title={`Rotate the secret of "${rotate.name}"?`}
+          confirmLabel="Rotate secret"
+          busy={doRotate.isPending}
+          onClose={() => setRotate(null)}
+          onConfirm={() => doRotate.mutate(rotate)}
+          text="A new secret is generated and shown once. The current secret stops working immediately; scopes, models and limits stay the same."
+        />
+      )}
+      {rotated && (
+        <Modal
+          title="New secret"
+          onClose={() => setRotated(null)}
+          footer={
+            <button className="btn btn-primary" onClick={() => setRotated(null)}>
+              Done
+            </button>
+          }
+        >
+          <div className="stack">
+            <OneTimeSecret value={rotated.secret} what="API key" />
+            <p className="muted small">Replace the old secret in every app that uses “{rotated.api_key.name}”.</p>
+          </div>
+        </Modal>
+      )}
       {del && (
         <Confirm
           title={`Revoke "${del.name}"?`}
@@ -169,16 +212,21 @@ export function ApiKeys() {
   )
 }
 
-function CreateKeyDialog({ onClose }: { onClose: () => void }) {
+/** Expiry choice: days from now, 0 = never, -1 = keep the current expiry (edit only). */
+const KEEP = -1
+
+/** Create a key, or edit an existing one (existing set; the secret is unchanged). */
+function KeyDialog({ existing, onClose }: { existing?: ApiKey; onClose: () => void }) {
   const { can, me } = useAuth()
   const models = useModels()
-  const [name, setName] = useState('')
-  const [scopes, setScopes] = useState<ApiKeyScope[]>(['inference', 'mcp'])
-  const [allModels, setAllModels] = useState(true)
-  const [ids, setIds] = useState<string[]>([])
-  const [days, setDays] = useState(90)
-  const [rate, setRate] = useState('')
+  const [name, setName] = useState(existing?.name ?? '')
+  const [scopes, setScopes] = useState<ApiKeyScope[]>(existing?.scopes ?? ['inference', 'mcp'])
+  const [allModels, setAllModels] = useState(existing?.all_models ?? true)
+  const [ids, setIds] = useState<string[]>(existing?.deployment_ids ?? [])
+  const [days, setDays] = useState(existing ? KEEP : 90)
+  const [rate, setRate] = useState(existing?.rate_limit_per_minute ? String(existing.rate_limit_per_minute) : '')
   const [created, setCreated] = useState<ApiKeyCreated | null>(null)
+  const expiresAt = days > 0 ? new Date(Date.now() + days * 86400000).toISOString() : null
   const create = useAction(
     () =>
       api.createApiKey({
@@ -186,14 +234,40 @@ function CreateKeyDialog({ onClose }: { onClose: () => void }) {
         scopes,
         all_models: allModels,
         deployment_ids: allModels ? [] : ids,
-        expires_at: days ? new Date(Date.now() + days * 86400000).toISOString() : null,
+        expires_at: expiresAt,
         rate_limit_per_minute: rate ? Number(rate) : null,
       }),
     { invalidate: [qk.apiKeys(false), qk.apiKeys(true)], onSuccess: setCreated },
   )
+  const update = useAction(
+    () => {
+      const req: ApiKeyUpdate = {
+        name: name.trim(),
+        scopes,
+        all_models: allModels,
+        deployment_ids: allModels ? [] : ids,
+        rate_limit_per_minute: rate ? Number(rate) : null,
+      }
+      if (days !== KEEP) req.expires_at = expiresAt
+      return api.updateApiKey(existing!.id, req)
+    },
+    { invalidate: [qk.apiKeys(false), qk.apiKeys(true)], success: 'API key updated', onSuccess: onClose },
+  )
+  const save = existing ? update : create
   const rateErr = rate && (!/^\d+$/.test(rate) || Number(rate) < 1 || Number(rate) > 100000) ? 'Enter 1–100000 or leave empty' : undefined
   const problem = !name.trim() ? 'Enter a name' : scopes.length === 0 ? 'Select at least one scope' : !allModels && ids.length === 0 ? 'Select at least one model' : rateErr
-  const allowedScopes = SCOPES.filter((s) => s.id !== 'manage' || can('deployments.create'))
+  // Editing another user's key (admins): show every scope, the server checks the owner's role.
+  const foreign = !!existing && existing.user_id !== me.user.id
+  const allowedScopes = SCOPES.filter((s) => s.id !== 'manage' || can('deployments.create') || foreign || scopes.includes('manage'))
+  const expiry = existing
+    ? [
+        {
+          days: KEEP,
+          label: existing.expires_at ? `Keep (${Date.parse(existing.expires_at) < Date.now() ? 'expired' : formatRelative(existing.expires_at)})` : 'Keep (never)',
+        },
+        ...EXPIRY.map((x) => ({ ...x, label: x.days ? `${x.label} from now` : x.label })),
+      ]
+    : EXPIRY
 
   if (created)
     return (
@@ -217,22 +291,27 @@ function CreateKeyDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal
-      title="New API key"
+      title={existing ? `Edit “${existing.name}”` : 'New API key'}
       onClose={onClose}
-      onSubmit={() => !problem && create.mutate(undefined)}
+      onSubmit={() => !problem && save.mutate(undefined)}
       footer={
         <>
           {problem && name && <span className="field-error footer-problem">{problem}</span>}
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={!!problem || create.isPending}>
-            Create key
+          <button type="submit" className="btn btn-primary" disabled={!!problem || save.isPending}>
+            {existing ? 'Save changes' : 'Create key'}
           </button>
         </>
       }
     >
       <div className="stack">
+        {existing && (
+          <p className="muted small">
+            The secret (<code>{existing.prefix}…</code>) stays the same. Apps using the key pick up the changes with their next request.
+          </p>
+        )}
         <Field label="Name" hint="Where the key is used, e.g. “Nextcloud” or “Laptop – Claude Desktop”.">
           <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoFocus />
         </Field>
@@ -279,7 +358,7 @@ function CreateKeyDialog({ onClose }: { onClose: () => void }) {
         <div className="grid-2">
           <Field label="Expires after">
             <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
-              {EXPIRY.map((x) => (
+              {expiry.map((x) => (
                 <option key={x.days} value={x.days}>
                   {x.label}
                 </option>

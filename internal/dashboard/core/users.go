@@ -416,34 +416,18 @@ func (c *Core) CreateAPIKey(ctx context.Context, a Actor, in APIKeyInput) (*stor
 	if name == "" {
 		return nil, "", apierr.New(apierr.Validation, "name is required")
 	}
-	if len(in.Scopes) == 0 {
-		return nil, "", apierr.New(apierr.Validation, "at least one scope is required")
-	}
-	var scopes []string
-	for _, s := range in.Scopes {
-		if !authz.ValidScope(s) {
-			return nil, "", apierr.New(apierr.Validation, "unknown scope %q (allowed: inference, mcp, manage)", s)
-		}
-		if !authz.CanGrantScope(a.P.Role, authz.Scope(s)) {
-			return nil, "", apierr.New(apierr.Forbidden, "your role cannot create keys with scope %q", s)
-		}
-		if !slices.Contains(scopes, s) {
-			scopes = append(scopes, s)
-		}
+	scopes, err := keyScopes(a.P, in.Scopes)
+	if err != nil {
+		return nil, "", err
 	}
 	if in.ExpiresAt != nil && !in.ExpiresAt.After(c.now()) {
 		return nil, "", apierr.New(apierr.Validation, "expires_at must be in the future")
 	}
-	if r := in.RateLimitPerMinute; r != nil && (*r < 1 || *r > 100000) {
-		return nil, "", apierr.New(apierr.Validation, "rate_limit_per_minute must be between 1 and 100000")
+	if err := c.checkKeyRateLimit(a, in.RateLimitPerMinute); err != nil {
+		return nil, "", err
 	}
-	set := c.Settings()
 	isAdmin := a.P.Role.AtLeast(authz.RoleAdmin)
-	// Non-admins may only tighten the admin's default rate limit (L8).
-	if def := set.DefaultRateLimitPerMinute; !isAdmin && def > 0 && in.RateLimitPerMinute != nil && *in.RateLimitPerMinute > def {
-		return nil, "", apierr.New(apierr.Validation, "rate_limit_per_minute may not exceed the default of %d requests per minute", def)
-	}
-	if max := set.MaxAPIKeysPerUser; !isAdmin && max > 0 {
+	if max := c.Settings().MaxAPIKeysPerUser; !isAdmin && max > 0 {
 		n, err := c.Store.Q().CountUserAPIKeys(ctx, a.P.UserID)
 		if err != nil {
 			return nil, "", err
@@ -452,21 +436,9 @@ func (c *Core) CreateAPIKey(ctx context.Context, a Actor, in APIKeyInput) (*stor
 			return nil, "", apierr.New(apierr.Conflict, "you already have %d API keys (maximum %d); delete unused keys first", n, max)
 		}
 	}
-	if len(in.DeploymentIDs) > 1000 {
-		return nil, "", apierr.New(apierr.Validation, "too many deployment ids")
-	}
-	ids := []string{}
-	for _, id := range in.DeploymentIDs {
-		if !store.ValidID(id) {
-			return nil, "", apierr.New(apierr.Validation, "invalid deployment id %q", id)
-		}
-		d, err := c.Store.Q().GetDeployment(ctx, id)
-		if err != nil || !a.P.UserCanUse(DeploymentRef(d)) {
-			return nil, "", apierr.New(apierr.Validation, "deployment %s does not exist or you cannot use it", id)
-		}
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
+	ids, err := c.keyDeployments(ctx, a.P, in.DeploymentIDs)
+	if err != nil {
+		return nil, "", err
 	}
 	secret, prefix, hash, err := auth.NewAPIKey()
 	if err != nil {
@@ -478,6 +450,177 @@ func (c *Core) CreateAPIKey(ctx context.Context, a Actor, in APIKeyInput) (*stor
 		return nil, "", err
 	}
 	c.Audit(ctx, a, "api_key.create", "api_key", k.ID, map[string]any{"name": name, "scopes": scopes, "all_models": in.AllModels, "deployments": ids})
+	return k, secret, nil
+}
+
+// keyScopes validates the scopes of a key owned by owner.
+func keyScopes(owner *authz.Principal, in []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, apierr.New(apierr.Validation, "at least one scope is required")
+	}
+	var scopes []string
+	for _, s := range in {
+		if !authz.ValidScope(s) {
+			return nil, apierr.New(apierr.Validation, "unknown scope %q (allowed: inference, mcp, manage)", s)
+		}
+		if !authz.CanGrantScope(owner.Role, authz.Scope(s)) {
+			return nil, apierr.New(apierr.Forbidden, "the key owner's role cannot have keys with scope %q", s)
+		}
+		if !slices.Contains(scopes, s) {
+			scopes = append(scopes, s)
+		}
+	}
+	return scopes, nil
+}
+
+// checkKeyRateLimit validates a key rate limit set by the actor.
+func (c *Core) checkKeyRateLimit(a Actor, r *int) error {
+	if r != nil && (*r < 1 || *r > 100000) {
+		return apierr.New(apierr.Validation, "rate_limit_per_minute must be between 1 and 100000")
+	}
+	// Non-admins may only tighten the admin's default rate limit (L8).
+	if def := c.Settings().DefaultRateLimitPerMinute; !a.P.Role.AtLeast(authz.RoleAdmin) && def > 0 && r != nil && *r > def {
+		return apierr.New(apierr.Validation, "rate_limit_per_minute may not exceed the default of %d requests per minute", def)
+	}
+	return nil
+}
+
+// keyDeployments validates the deployment list of a key owned by owner.
+func (c *Core) keyDeployments(ctx context.Context, owner *authz.Principal, in []string) ([]string, error) {
+	if len(in) > 1000 {
+		return nil, apierr.New(apierr.Validation, "too many deployment ids")
+	}
+	ids := []string{}
+	for _, id := range in {
+		if !store.ValidID(id) {
+			return nil, apierr.New(apierr.Validation, "invalid deployment id %q", id)
+		}
+		d, err := c.Store.Q().GetDeployment(ctx, id)
+		if err != nil || !owner.UserCanUse(DeploymentRef(d)) {
+			return nil, apierr.New(apierr.Validation, "deployment %s does not exist or the key owner cannot use it", id)
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// APIKeyUpdate changes a key; nil fields stay unchanged. ClearExpiry and
+// ClearRateLimit remove the expiry / own rate limit.
+type APIKeyUpdate struct {
+	Name               *string
+	Scopes             []string // nil = unchanged
+	AllModels          *bool
+	DeploymentIDs      []string // nil = unchanged
+	ExpiresAt          *time.Time
+	ClearExpiry        bool
+	RateLimitPerMinute *int
+	ClearRateLimit     bool
+}
+
+// editableKey loads a key the actor may manage (sessions only) and the
+// principal of its owner.
+func (c *Core) editableKey(ctx context.Context, a Actor, id, what string) (*store.APIKey, *authz.Principal, error) {
+	if a.P.ViaKey() {
+		return nil, nil, apierr.New(apierr.Forbidden, "API keys cannot %s API keys", what)
+	}
+	k, err := c.Store.Q().GetAPIKey(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !a.P.CanManageKey(k.UserID) {
+		if a.P.Can(authz.PermAPIKeysManageOwn) {
+			return nil, nil, apierr.ErrNotFound // do not reveal other users' keys
+		}
+		return nil, nil, forbidden()
+	}
+	owner := a.P
+	if k.UserID != a.P.UserID {
+		u, err := c.Store.Q().GetUser(ctx, k.UserID)
+		if err != nil {
+			return nil, nil, err
+		}
+		owner = Principal(u, nil, "")
+	}
+	return k, owner, nil
+}
+
+// UpdateAPIKey edits a key's name, scopes, models, expiry and rate limit
+// (own keys, or any for admins; sessions only). The secret stays the same.
+// Event streams opened with the key are closed when its access changed.
+func (c *Core) UpdateAPIKey(ctx context.Context, a Actor, id string, in APIKeyUpdate) (*store.APIKey, error) {
+	k, owner, err := c.editableKey(ctx, a, id, "edit")
+	if err != nil {
+		return nil, err
+	}
+	old := *k
+	if in.Name != nil {
+		if k.Name = trimLen(*in.Name, 100); k.Name == "" {
+			return nil, apierr.New(apierr.Validation, "name is required")
+		}
+	}
+	if in.Scopes != nil {
+		if k.Scopes, err = keyScopes(owner, in.Scopes); err != nil {
+			return nil, err
+		}
+	}
+	if in.AllModels != nil {
+		k.AllModels = *in.AllModels
+	}
+	if in.DeploymentIDs != nil {
+		if k.DeploymentIDs, err = c.keyDeployments(ctx, owner, in.DeploymentIDs); err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case in.ClearExpiry:
+		k.ExpiresAt = nil
+	case in.ExpiresAt != nil:
+		if !in.ExpiresAt.After(c.now()) {
+			return nil, apierr.New(apierr.Validation, "expires_at must be in the future")
+		}
+		k.ExpiresAt = in.ExpiresAt
+	}
+	switch {
+	case in.ClearRateLimit:
+		k.RateLimitPerMinute = nil
+	case in.RateLimitPerMinute != nil:
+		if err := c.checkKeyRateLimit(a, in.RateLimitPerMinute); err != nil {
+			return nil, err
+		}
+		k.RateLimitPerMinute = in.RateLimitPerMinute
+	}
+	if err := c.Store.Q().UpdateAPIKey(ctx, k); err != nil {
+		return nil, err
+	}
+	narrowed := !slices.Equal(old.Scopes, k.Scopes) || old.AllModels != k.AllModels || !slices.Equal(old.DeploymentIDs, k.DeploymentIDs) ||
+		(k.ExpiresAt != nil && (old.ExpiresAt == nil || k.ExpiresAt.Before(*old.ExpiresAt)))
+	if narrowed {
+		c.closeStreams(func(p *authz.Principal) bool { return p.Key != nil && p.Key.ID == id })
+	}
+	c.Audit(ctx, a, "api_key.update", "api_key", id, map[string]any{"name": k.Name, "owner": k.UserID, "scopes": k.Scopes,
+		"all_models": k.AllModels, "deployments": k.DeploymentIDs, "expires_at": k.ExpiresAt, "rate_limit_per_minute": k.RateLimitPerMinute})
+	return k, nil
+}
+
+// RotateAPIKey replaces a key's secret; the old secret stops working
+// immediately. Settings (name, scopes, models, limits) are kept.
+func (c *Core) RotateAPIKey(ctx context.Context, a Actor, id string) (*store.APIKey, string, error) {
+	k, _, err := c.editableKey(ctx, a, id, "rotate")
+	if err != nil {
+		return nil, "", err
+	}
+	secret, prefix, hash, err := auth.NewAPIKey()
+	if err != nil {
+		return nil, "", err
+	}
+	if err := c.Store.Q().RotateAPIKey(ctx, id, prefix, hash); err != nil {
+		return nil, "", err
+	}
+	k.Prefix, k.Hash = prefix, hash
+	c.closeStreams(func(p *authz.Principal) bool { return p.Key != nil && p.Key.ID == id })
+	c.Audit(ctx, a, "api_key.rotate", "api_key", id, map[string]any{"name": k.Name, "owner": k.UserID})
 	return k, secret, nil
 }
 

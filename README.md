@@ -185,7 +185,8 @@ Progress (download, verification, warm-up) is live in **Deployments**.
 (management API, installers/admins), all models or a selection, optional expiry and rate limit
 (default 120 requests/min and 4 concurrent requests per key, see **Settings**). Creating keys, users, roles,
 passwords and settings always needs a logged-in session – API keys cannot do it.
-The secret is shown once. Each model page has copy-paste snippets.
+The secret is shown once; keys can be edited later (name, scopes, models, expiry, rate limit) or rotated
+(new secret, same settings). Each model page has copy-paste snippets.
 
 **OpenAI SDK** (Python; any OpenAI-compatible client works the same way):
 
@@ -300,7 +301,8 @@ The catalog is generated from [templates/](templates) (`make catalog`); see
 
 - Dashboard: environment variables, documented in [docs/API.md → Configuration](docs/API.md#configuration)
   and [deploy/dashboard/.env.example](deploy/dashboard/.env.example). Runtime settings (custom models,
-  URL fetching for MCP, binary input cap, default rate and concurrency limits) are in the UI under **Settings**.
+  URL fetching for MCP, binary input cap, default rate and concurrency limits, RAM overcommit ratio, model queue
+  length and wait) are in the UI under **Settings**; per-node limits (incl. an own RAM overcommit) under **Nodes**.
 - Node: environment variables or `node.yaml`, see [deploy/node/README.md](deploy/node/README.md),
   [deploy/node/.env.example](deploy/node/.env.example) and
   [deploy/node/node.yaml.example](deploy/node/node.yaml.example).

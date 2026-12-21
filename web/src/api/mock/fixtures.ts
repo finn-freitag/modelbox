@@ -189,6 +189,9 @@ export const settings: Settings = {
   default_concurrency_per_key: 4,
   max_concurrency_per_user: 8,
   max_api_keys_per_user: 20,
+  default_ram_overcommit: 1,
+  max_queue_per_model: 200,
+  queue_timeout_seconds: 300,
 }
 
 export const audit: AuditEntry[] = (() => {

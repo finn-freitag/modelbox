@@ -9,6 +9,12 @@
 // admin limit, else the node.yaml ceiling, else detected hardware. Among
 // fitting nodes, GPU nodes win when the template prefers a GPU; ties are broken
 // by most free RAM, then by name for determinism.
+//
+// RAM may be overcommitted: with Node.RAMOvercommit = r > 1 the reservations
+// on a node may add up to r × its RAM capacity (models that are not in use
+// are unloaded by the driver, e.g. Ollama's keep_alive and max loaded
+// models), but every single deployment must still fit into the RAM capacity
+// on its own. VRAM and disk are never overcommitted.
 package scheduler
 
 import (
@@ -52,6 +58,18 @@ type Node struct {
 	// DiskFree is the currently reported free disk space (0 = unknown).
 	DiskFree int64
 	HasGPU   bool
+	// RAMOvercommit is the allowed ratio of reserved to available RAM
+	// (values ≤ 1 mean no overcommit).
+	RAMOvercommit float64
+}
+
+// Schedulable is the RAM budget reservations may use: capacity × ratio
+// (ratio ≤ 1 means no overcommit).
+func Schedulable(capacity int64, ratio float64) int64 {
+	if ratio <= 1 || capacity <= 0 {
+		return capacity
+	}
+	return int64(float64(capacity) * ratio)
 }
 
 // Request describes a deployment to place.
@@ -93,7 +111,9 @@ func Capacity(limits, ceilings, hardware Resources) Resources {
 
 // Evaluate checks one node against the request.
 func Evaluate(req Request, n Node) Candidate {
-	c := Candidate{NodeID: n.ID, NodeName: n.Name, Free: n.Capacity.Sub(n.Reserved), GPU: n.HasGPU, Reasons: []string{}}
+	budget := n.Capacity
+	budget.RAM = Schedulable(n.Capacity.RAM, n.RAMOvercommit)
+	c := Candidate{NodeID: n.ID, NodeName: n.Name, Free: budget.Sub(n.Reserved), GPU: n.HasGPU, Reasons: []string{}}
 	add := func(format string, args ...any) { c.Reasons = append(c.Reasons, fmt.Sprintf(format, args...)) }
 	if n.Revoked {
 		add("node certificate revoked")
@@ -114,7 +134,12 @@ func Evaluate(req Request, n Node) Candidate {
 		add("driver %s not available", req.Driver)
 	}
 	r := req.Requirements
-	if r.RAM > c.Free.RAM {
+	switch {
+	case budget.RAM != n.Capacity.RAM && r.RAM > n.Capacity.RAM:
+		add("not enough RAM (needs %s, node has %s)", human(r.RAM), human(n.Capacity.RAM))
+	case r.RAM > c.Free.RAM && budget.RAM != n.Capacity.RAM:
+		add("not enough RAM (need %s, free %s of %s with %gx overcommit)", human(r.RAM), human(max0(c.Free.RAM)), human(budget.RAM), n.RAMOvercommit)
+	case r.RAM > c.Free.RAM:
 		add("not enough RAM (need %s, free %s of %s)", human(r.RAM), human(max0(c.Free.RAM)), human(n.Capacity.RAM))
 	}
 	if r.Disk > c.Free.Disk {

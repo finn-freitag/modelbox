@@ -43,6 +43,13 @@ dashboard configuration.
   time, and at most `max_concurrency_per_user` (default 8) across all keys and sessions of a user; more get
   `429 rate_limited`. Non-admins can set a key's rate limit only up to the default and own at most
   `max_api_keys_per_user` keys (default 20, `409` beyond).
+  Keys can be **edited** (`PATCH /api/v1/api-keys/{id}`: name, scopes, models, expiry, rate limit; the secret stays)
+  and **rotated** (`POST /api/v1/api-keys/{id}/rotate`: new secret shown once, the old one stops working immediately);
+  both need an interactive session, own keys or any key for admins.
+- **Model queue:** each model accepts its node's `num_parallel` + 1 requests at a time; further requests wait on the
+  dashboard and are served round robin between API keys (web sessions: users). At most `max_queue_per_model`
+  (default 200) requests wait, each at most `queue_timeout_seconds` (default 300); otherwise `429 rate_limited`
+  with `Retry-After`. Raise `OLLAMA_NUM_PARALLEL` on the node for more throughput.
 - **Interactive session required** for sensitive account administration: creating users, changing roles,
   setting passwords, re-enabling users, changing settings, creating API keys, creating enrollment tokens and
   changing the own password are
