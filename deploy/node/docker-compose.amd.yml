@@ -8,7 +8,7 @@
 # Unsupported gfx targets: set HSA_OVERRIDE_GFX_VERSION (e.g. 10.3.0) in .env.
 services:
   ollama:
-    image: ollama/ollama:0.40.22-rocm@sha256:2bbf1db6b10a56dea5aeac1694f9bcb705d4fdca6e54f7126c589842617d5ebf
+    image: ollama/ollama:0.40.25-rocm@sha256:8fe02f1eac700d5149e154bb9ac9297ef192abaff0e0756a39912c8961d13e07
     devices: ["/dev/kfd", "/dev/dri"]
     group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-992}"]
     environment:
