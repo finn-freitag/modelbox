@@ -330,7 +330,8 @@ paths:
       description: |
         Scope `manage` requires role installer or admin. `deployment_ids` must reference deployments the user can
         currently use. API keys cannot create API keys (session only). Non-admins may set `rate_limit_per_minute`
-        at most to the `default_rate_limit_per_minute` setting and own at most `max_api_keys_per_user` keys (`409`).
+        and `model_rate_limits` at most to the `default_rate_limit_per_minute` setting and own at most
+        `max_api_keys_per_user` keys (`409`).
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -356,8 +357,8 @@ paths:
       summary: Edit an API key (own keys, or any key for admins; session only). The secret is unchanged.
       description: |
         Absent fields stay unchanged. `expires_at: null` removes the expiry, `rate_limit_per_minute: null` the key's own
-        rate limit (the instance default applies). Scopes and deployments are validated against the key **owner**
-        (same rules as on creation). Event streams opened with the key are closed when its access was narrowed.
+        rate limit (the instance default applies). `model_rate_limits` replaces all per-model limits.
+        Scopes and deployments are validated against the key **owner** (same rules as on creation). Event streams opened with the key are closed when its access was narrowed.
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -373,6 +374,11 @@ paths:
                 deployment_ids: { type: array, items: { type: string, format: uuid } }
                 expires_at: { type: [string, "null"], format: date-time }
                 rate_limit_per_minute: { type: [integer, "null"], minimum: 1, maximum: 100000 }
+                model_rate_limits:
+                  type: object
+                  maxProperties: 1000
+                  additionalProperties: { type: integer, minimum: 1, maximum: 100000 }
+                  description: Replaces all per-model limits; `{}` removes them.
       responses:
         "200":
           description: Updated key.
@@ -1553,7 +1559,8 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     RateLimited:
-      description: Too many requests.
+      description: |
+        Too many requests: rate limit (of the key, or of the key for this model), concurrency limit or full model queue.
       headers:
         Retry-After:
           schema: { type: integer }
@@ -1759,6 +1766,13 @@ components:
           items: { type: string, format: uuid }
         expires_at: { type: [string, "null"], format: date-time }
         rate_limit_per_minute: { type: [integer, "null"], minimum: 1, description: Requests per minute; null = default. }
+        model_rate_limits:
+          type: object
+          maxProperties: 1000
+          additionalProperties: { type: integer, minimum: 1, maximum: 100000 }
+          description: |
+            Requests per minute for single models, keyed by deployment id. An entry replaces `rate_limit_per_minute`
+            (or the default) for that model and is counted separately; all other models share the general limit.
         last_used_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
     ApiKeyCreate:
@@ -1778,6 +1792,13 @@ components:
           items: { type: string, format: uuid }
         expires_at: { type: [string, "null"], format: date-time }
         rate_limit_per_minute: { type: [integer, "null"], minimum: 1, maximum: 100000 }
+        model_rate_limits:
+          type: object
+          maxProperties: 1000
+          additionalProperties: { type: integer, minimum: 1, maximum: 100000 }
+          description: |
+            Requests per minute for single models, keyed by deployment id. An entry replaces `rate_limit_per_minute`
+            (or the default) for that model and is counted separately; all other models share the general limit.
     ApiKeyCreated:
       type: object
       required: [api_key, secret]

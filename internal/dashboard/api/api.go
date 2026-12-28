@@ -235,6 +235,7 @@ func (a *API) native(h inferHandler) http.Handler {
 		}
 		release, err := a.admit(r, res.p)
 		if err != nil {
+			httpx.DrainBody(r, a.Cfg.MaxInferenceBodyBytes)
 			httpx.WriteError(w, r, a.Log, err)
 			return
 		}
@@ -258,6 +259,7 @@ func (a *API) openai(h inferHandler) http.Handler {
 		}
 		release, err := a.admit(r, res.p)
 		if err != nil {
+			httpx.DrainBody(r, a.Cfg.MaxInferenceBodyBytes)
 			httpx.WriteOpenAIError(w, r, a.Log, err)
 			return
 		}

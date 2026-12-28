@@ -38,12 +38,16 @@ dashboard configuration.
   a list of deployment ids. Effective access is evaluated per request: *key model scope ∩ models the owner can use
   right now* (admins: all; others: deployments marked `available_to_all`, granted to them, or created by them).
   Optional expiry and per-key rate limit (requests/minute; default from the `default_rate_limit_per_minute`
-  setting, 120 for new installations, which also limits web sessions per user). At most
+  setting, 120 for new installations, which also limits web sessions per user). `model_rate_limits`
+  (`{"<deployment id>": requests/minute}`) gives single models their own limit on the same key: it replaces the key's
+  general limit for that model (higher or lower) and is counted separately; the other models share the general
+  limit. Requests over a limit get HTTP `429 rate_limited` with `Retry-After` (seconds). MCP tool calls report it
+  as a tool error (`isError`, HTTP 200) as the MCP specification requires. At most
   `default_concurrency_per_key` (default 4) inference requests per key (web sessions: per user) run at the same
   time, and at most `max_concurrency_per_user` (default 8) across all keys and sessions of a user; more get
-  `429 rate_limited`. Non-admins can set a key's rate limit only up to the default and own at most
+  `429 rate_limited`. Non-admins can set a key's rate limits only up to the default and own at most
   `max_api_keys_per_user` keys (default 20, `409` beyond).
-  Keys can be **edited** (`PATCH /api/v1/api-keys/{id}`: name, scopes, models, expiry, rate limit; the secret stays)
+  Keys can be **edited** (`PATCH /api/v1/api-keys/{id}`: name, scopes, models, expiry, rate limits; the secret stays)
   and **rotated** (`POST /api/v1/api-keys/{id}/rotate`: new secret shown once, the old one stops working immediately);
   both need an interactive session, own keys or any key for admins.
 - **Model queue:** each model accepts its node's `num_parallel` + 1 requests at a time; further requests wait on the

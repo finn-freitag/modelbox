@@ -359,7 +359,7 @@ func (g *Gateway) resolveForInference(ctx context.Context, p *authz.Principal, s
 	if err != nil {
 		return m, err
 	}
-	if err := g.RateLimit(p, keyLimit); err != nil {
+	if err := g.RateLimit(p, m, keyLimit); err != nil {
 		return m, err
 	}
 	return m, nil

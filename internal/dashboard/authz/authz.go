@@ -134,6 +134,9 @@ type Key struct {
 	Scopes        []Scope
 	AllModels     bool
 	DeploymentIDs []string
+	// ModelRateLimits are the key's own requests per minute for single
+	// deployments (by id).
+	ModelRateLimits map[string]int
 }
 
 // HasScope reports whether the key carries s.

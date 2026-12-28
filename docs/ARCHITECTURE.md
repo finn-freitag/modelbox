@@ -311,7 +311,8 @@ As built (dashboard: `internal/dashboard/...`, `cmd/modelbox-dashboard`; details
 - **Limits**: login limiter per client (IPv6 /64) and account in separate bounded tables (eviction: expired, then
   unlocked, then oldest; never a full reset); request body read deadlines (`httpx.BodyDeadline`: 30 s management/login,
   2 min JSON inference/MCP, 10 min multipart), lifted once the body is read; per-key (sessions: per-user) rate limit
-  (setting `default_rate_limit_per_minute`, default 120) and concurrency limit (`default_concurrency_per_key`,
+  (setting `default_rate_limit_per_minute`, default 120; `api_keys.model_rate_limits` replaces it for single models,
+  each with its own bucket) and concurrency limit (`default_concurrency_per_key`,
   default 4) plus a per-user total (`max_concurrency_per_user`, default 8) on inference and MCP tool calls;
   non-admins may set key rate limits only up to the default and own at most `max_api_keys_per_user` (20) keys.
   A 30 s body read deadline is set for every request before routing (handlers extend it).

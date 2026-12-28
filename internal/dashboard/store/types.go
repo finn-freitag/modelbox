@@ -41,8 +41,11 @@ type APIKey struct {
 	DeploymentIDs      []string   `json:"deployment_ids"`
 	ExpiresAt          *time.Time `json:"expires_at"`
 	RateLimitPerMinute *int       `json:"rate_limit_per_minute"`
-	LastUsedAt         *time.Time `json:"last_used_at"`
-	CreatedAt          time.Time  `json:"created_at"`
+	// ModelRateLimits maps deployment ids to requests per minute. An entry
+	// replaces RateLimitPerMinute for that model and is counted separately.
+	ModelRateLimits map[string]int `json:"model_rate_limits"`
+	LastUsedAt      *time.Time     `json:"last_used_at"`
+	CreatedAt       time.Time      `json:"created_at"`
 }
 
 // Limits are node resource budgets (mirror of the proto message; JSON shape

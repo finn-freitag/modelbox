@@ -169,7 +169,7 @@ export const deployments: Deployment[] = [
 ]
 
 export const keys: ApiKey[] = [
-  { id: 'c1e2a3b4-0000-4000-8000-000000000001', name: 'Nextcloud Assistant', prefix: 'mbx_7Hq2xP0a', user_id: ADMIN.id, user_email: ADMIN.email, scopes: ['inference'], all_models: true, deployment_ids: [], expires_at: null, rate_limit_per_minute: 120, last_used_at: ago(300), created_at: ago(86400 * 20) },
+  { id: 'c1e2a3b4-0000-4000-8000-000000000001', name: 'Nextcloud Assistant', prefix: 'mbx_7Hq2xP0a', user_id: ADMIN.id, user_email: ADMIN.email, scopes: ['inference'], all_models: true, deployment_ids: [], expires_at: null, rate_limit_per_minute: 120, model_rate_limits: { [deployments[1].id]: 20, [deployments[3].id]: 5 }, last_used_at: ago(300), created_at: ago(86400 * 20) },
   { id: 'c1e2a3b4-0000-4000-8000-000000000002', name: 'Claude Desktop (laptop)', prefix: 'mbx_Pz0cL2mn', user_id: ADMIN.id, user_email: ADMIN.email, scopes: ['mcp'], all_models: false, deployment_ids: [deployments[1].id, deployments[3].id], expires_at: ago(-86400 * 60), rate_limit_per_minute: null, last_used_at: ago(86400 * 2), created_at: ago(86400 * 30) },
   { id: 'c1e2a3b4-0000-4000-8000-000000000003', name: 'Terraform', prefix: 'mbx_Tf9w1kQe', user_id: ADMIN.id, user_email: ADMIN.email, scopes: ['manage'], all_models: false, deployment_ids: [], expires_at: ago(-86400 * 300), rate_limit_per_minute: 30, last_used_at: null, created_at: ago(86400 * 4) },
   { id: 'c1e2a3b4-0000-4000-8000-000000000004', name: 'Paperless OCR', prefix: 'mbx_aa91Rt5v', user_id: INSTALLER.id, user_email: INSTALLER.email, scopes: ['inference'], all_models: false, deployment_ids: [deployments[3].id], expires_at: null, rate_limit_per_minute: 30, last_used_at: ago(1800), created_at: ago(86400 * 9) },

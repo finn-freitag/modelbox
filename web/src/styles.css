@@ -924,6 +924,23 @@ input[type='radio'] {
   flex-direction: column;
   gap: 0.4rem;
 }
+.model-rate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.model-rate > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.model-rate input {
+  width: 6.5rem !important;
+  flex: none;
+}
+.model-rate input[aria-invalid='true'] {
+  border-color: var(--error) !important;
+}
 .check-list-tall {
   max-height: 420px;
 }

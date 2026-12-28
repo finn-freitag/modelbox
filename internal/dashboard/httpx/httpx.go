@@ -155,6 +155,17 @@ func BodyDeadline(w http.ResponseWriter, r *http.Request, d time.Duration) {
 	r.Body = &deadlineBody{ReadCloser: r.Body, rc: rc}
 }
 
+// DrainBody reads and discards up to max bytes of r's body before an early
+// error response (e.g. 429). Otherwise the server closes the connection while
+// the client is still sending a large body, and the client or a proxy in
+// between reports a connection error instead of the status code. The body
+// deadline still applies.
+func DrainBody(r *http.Request, max int64) {
+	if r.Body != nil {
+		_, _ = io.CopyN(io.Discard, r.Body, max)
+	}
+}
+
 type deadlineBody struct {
 	io.ReadCloser
 	rc   *http.ResponseController

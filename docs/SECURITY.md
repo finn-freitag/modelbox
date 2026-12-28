@@ -115,7 +115,7 @@ options adjustable. Residual risk: callers can still choose expensive but bounde
 **Resource limits.** Default 120 requests/minute and 4 concurrent inference requests per API key (web sessions:
 per user) and 8 concurrent requests per user across all keys and sessions, admin-configurable
 (`default_rate_limit_per_minute`, `default_concurrency_per_key`, `max_concurrency_per_user`). Non-admins may give
-their keys a rate limit only up to the default, and own at most 20 keys (`max_api_keys_per_user`). JSON inference bodies are capped at 16 MiB (`MODELBOX_MAX_INFERENCE_BODY_BYTES`) and binary inputs at
+their keys rate limits (general and per model, each counted separately) only up to the default, and own at most 20 keys (`max_api_keys_per_user`). JSON inference bodies are capped at 16 MiB (`MODELBOX_MAX_INFERENCE_BODY_BYTES`) and binary inputs at
 10 MiB by default; bodies are decoded in memory, so size the dashboard's memory limit for the expected
 concurrency. Request bodies must arrive within 30 s (login, management), 2 min (JSON inference, MCP) or
 10 min (uploads). A 30 s default deadline is set for every request body before routing, so requests rejected

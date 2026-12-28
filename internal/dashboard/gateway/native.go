@@ -314,7 +314,8 @@ func (g *Gateway) nativeStart(w http.ResponseWriter, r *http.Request, p *authz.P
 	if !ok {
 		return m, false
 	}
-	if err := g.RateLimit(p, keyLimit); err != nil {
+	if err := g.RateLimit(p, m, keyLimit); err != nil {
+		httpx.DrainBody(r, g.Cfg.MaxInferenceBodyBytes)
 		httpx.WriteError(w, r, g.Log, err)
 		return m, false
 	}

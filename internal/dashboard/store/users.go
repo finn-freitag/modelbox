@@ -141,12 +141,12 @@ func (q *Q) PurgeSessions(ctx context.Context, idle time.Duration) (int64, error
 // ---------------------------------------------------------------- api keys
 
 const keyCols = `k.id::text, k.user_id::text, u.email, k.name, k.prefix, k.key_hash, k.scopes, k.all_models,
-	k.deployment_ids::text[], k.expires_at, k.rate_limit_per_minute, k.last_used_at, k.created_at`
+	k.deployment_ids::text[], k.expires_at, k.rate_limit_per_minute, k.model_rate_limits, k.last_used_at, k.created_at`
 
 func scanKey(r pgx.Row) (*APIKey, error) {
 	var k APIKey
 	if err := r.Scan(&k.ID, &k.UserID, &k.UserEmail, &k.Name, &k.Prefix, &k.Hash, &k.Scopes, &k.AllModels,
-		&k.DeploymentIDs, &k.ExpiresAt, &k.RateLimitPerMinute, &k.LastUsedAt, &k.CreatedAt); err != nil {
+		&k.DeploymentIDs, &k.ExpiresAt, &k.RateLimitPerMinute, &k.ModelRateLimits, &k.LastUsedAt, &k.CreatedAt); err != nil {
 		return nil, mapErr(err)
 	}
 	if k.DeploymentIDs == nil {
@@ -160,9 +160,12 @@ func (q *Q) CreateAPIKey(ctx context.Context, k *APIKey) error {
 	if k.DeploymentIDs == nil {
 		k.DeploymentIDs = []string{}
 	}
-	return mapErr(q.q.QueryRow(ctx, `INSERT INTO api_keys (id, user_id, name, prefix, key_hash, scopes, all_models, deployment_ids, expires_at, rate_limit_per_minute)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9, $10) RETURNING created_at`,
-		k.ID, k.UserID, k.Name, k.Prefix, k.Hash, k.Scopes, k.AllModels, k.DeploymentIDs, k.ExpiresAt, k.RateLimitPerMinute).Scan(&k.CreatedAt))
+	if k.ModelRateLimits == nil {
+		k.ModelRateLimits = map[string]int{}
+	}
+	return mapErr(q.q.QueryRow(ctx, `INSERT INTO api_keys (id, user_id, name, prefix, key_hash, scopes, all_models, deployment_ids, expires_at, rate_limit_per_minute, model_rate_limits)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9, $10, $11) RETURNING created_at`,
+		k.ID, k.UserID, k.Name, k.Prefix, k.Hash, k.Scopes, k.AllModels, k.DeploymentIDs, k.ExpiresAt, k.RateLimitPerMinute, k.ModelRateLimits).Scan(&k.CreatedAt))
 }
 
 // APIKeyByHash returns a non-expired key and its (enabled) owner.
@@ -173,7 +176,7 @@ func (q *Q) APIKeyByHash(ctx context.Context, hash string) (*APIKey, *User, erro
 	var k APIKey
 	var u User
 	if err := row.Scan(&k.ID, &k.UserID, &k.UserEmail, &k.Name, &k.Prefix, &k.Hash, &k.Scopes, &k.AllModels,
-		&k.DeploymentIDs, &k.ExpiresAt, &k.RateLimitPerMinute, &k.LastUsedAt, &k.CreatedAt,
+		&k.DeploymentIDs, &k.ExpiresAt, &k.RateLimitPerMinute, &k.ModelRateLimits, &k.LastUsedAt, &k.CreatedAt,
 		&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled, &u.MustChangePassword, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
 		return nil, nil, mapErr(err)
 	}
@@ -188,7 +191,7 @@ func (q *Q) APIKeyByID(ctx context.Context, id string) (*APIKey, *User, error) {
 	var k APIKey
 	var u User
 	if err := row.Scan(&k.ID, &k.UserID, &k.UserEmail, &k.Name, &k.Prefix, &k.Hash, &k.Scopes, &k.AllModels,
-		&k.DeploymentIDs, &k.ExpiresAt, &k.RateLimitPerMinute, &k.LastUsedAt, &k.CreatedAt,
+		&k.DeploymentIDs, &k.ExpiresAt, &k.RateLimitPerMinute, &k.ModelRateLimits, &k.LastUsedAt, &k.CreatedAt,
 		&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled, &u.MustChangePassword, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
 		return nil, nil, mapErr(err)
 	}
@@ -224,14 +227,17 @@ func (q *Q) GetAPIKey(ctx context.Context, id string) (*APIKey, error) {
 	return scanKey(q.q.QueryRow(ctx, `SELECT `+keyCols+` FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.id = $1`, id))
 }
 
-// UpdateAPIKey stores name, scopes, models, expiry and rate limit of k.
+// UpdateAPIKey stores name, scopes, models, expiry and rate limits of k.
 func (q *Q) UpdateAPIKey(ctx context.Context, k *APIKey) error {
 	if k.DeploymentIDs == nil {
 		k.DeploymentIDs = []string{}
 	}
+	if k.ModelRateLimits == nil {
+		k.ModelRateLimits = map[string]int{}
+	}
 	return notFoundIfZero(q.q.Exec(ctx, `UPDATE api_keys SET name = $2, scopes = $3, all_models = $4, deployment_ids = $5::uuid[],
-		expires_at = $6, rate_limit_per_minute = $7 WHERE id = $1`,
-		k.ID, k.Name, k.Scopes, k.AllModels, k.DeploymentIDs, k.ExpiresAt, k.RateLimitPerMinute))
+		expires_at = $6, rate_limit_per_minute = $7, model_rate_limits = $8 WHERE id = $1`,
+		k.ID, k.Name, k.Scopes, k.AllModels, k.DeploymentIDs, k.ExpiresAt, k.RateLimitPerMinute, k.ModelRateLimits))
 }
 
 // RotateAPIKey replaces the secret (prefix and hash) of a key.

@@ -19,7 +19,7 @@ import (
 func Principal(u *store.User, k *store.APIKey, sessionHash string) *authz.Principal {
 	p := &authz.Principal{UserID: u.ID, Email: u.Email, Role: authz.Role(u.Role), SessionHash: sessionHash}
 	if k != nil {
-		key := &authz.Key{ID: k.ID, AllModels: k.AllModels, DeploymentIDs: k.DeploymentIDs}
+		key := &authz.Key{ID: k.ID, AllModels: k.AllModels, DeploymentIDs: k.DeploymentIDs, ModelRateLimits: k.ModelRateLimits}
 		for _, s := range k.Scopes {
 			key.Scopes = append(key.Scopes, authz.Scope(s))
 		}
@@ -402,6 +402,7 @@ type APIKeyInput struct {
 	DeploymentIDs      []string
 	ExpiresAt          *time.Time
 	RateLimitPerMinute *int
+	ModelRateLimits    map[string]int // deployment id -> requests per minute
 }
 
 // CreateAPIKey creates a key for the actor (session only).
@@ -423,8 +424,10 @@ func (c *Core) CreateAPIKey(ctx context.Context, a Actor, in APIKeyInput) (*stor
 	if in.ExpiresAt != nil && !in.ExpiresAt.After(c.now()) {
 		return nil, "", apierr.New(apierr.Validation, "expires_at must be in the future")
 	}
-	if err := c.checkKeyRateLimit(a, in.RateLimitPerMinute); err != nil {
-		return nil, "", err
+	if in.RateLimitPerMinute != nil {
+		if err := c.checkKeyRateLimit(a, "rate_limit_per_minute", *in.RateLimitPerMinute); err != nil {
+			return nil, "", err
+		}
 	}
 	isAdmin := a.P.Role.AtLeast(authz.RoleAdmin)
 	if max := c.Settings().MaxAPIKeysPerUser; !isAdmin && max > 0 {
@@ -440,16 +443,21 @@ func (c *Core) CreateAPIKey(ctx context.Context, a Actor, in APIKeyInput) (*stor
 	if err != nil {
 		return nil, "", err
 	}
+	limits, err := c.keyModelLimits(ctx, a, a.P, in.ModelRateLimits, nil)
+	if err != nil {
+		return nil, "", err
+	}
 	secret, prefix, hash, err := auth.NewAPIKey()
 	if err != nil {
 		return nil, "", err
 	}
 	k := &store.APIKey{ID: store.NewID(), UserID: a.P.UserID, UserEmail: a.P.Email, Name: name, Prefix: prefix, Hash: hash,
-		Scopes: scopes, AllModels: in.AllModels, DeploymentIDs: ids, ExpiresAt: in.ExpiresAt, RateLimitPerMinute: in.RateLimitPerMinute}
+		Scopes: scopes, AllModels: in.AllModels, DeploymentIDs: ids, ExpiresAt: in.ExpiresAt, RateLimitPerMinute: in.RateLimitPerMinute, ModelRateLimits: limits}
 	if err := c.Store.Q().CreateAPIKey(ctx, k); err != nil {
 		return nil, "", err
 	}
-	c.Audit(ctx, a, "api_key.create", "api_key", k.ID, map[string]any{"name": name, "scopes": scopes, "all_models": in.AllModels, "deployments": ids})
+	c.Audit(ctx, a, "api_key.create", "api_key", k.ID, map[string]any{"name": name, "scopes": scopes, "all_models": in.AllModels, "deployments": ids,
+		"rate_limit_per_minute": k.RateLimitPerMinute, "model_rate_limits": k.ModelRateLimits})
 	return k, secret, nil
 }
 
@@ -473,16 +481,45 @@ func keyScopes(owner *authz.Principal, in []string) ([]string, error) {
 	return scopes, nil
 }
 
-// checkKeyRateLimit validates a key rate limit set by the actor.
-func (c *Core) checkKeyRateLimit(a Actor, r *int) error {
-	if r != nil && (*r < 1 || *r > 100000) {
-		return apierr.New(apierr.Validation, "rate_limit_per_minute must be between 1 and 100000")
+// checkKeyRateLimit validates a key rate limit (general or for one model)
+// set by the actor; field names it in errors.
+func (c *Core) checkKeyRateLimit(a Actor, field string, r int) error {
+	if r < 1 || r > 100000 {
+		return apierr.New(apierr.Validation, "%s must be between 1 and 100000", field)
 	}
 	// Non-admins may only tighten the admin's default rate limit (L8).
-	if def := c.Settings().DefaultRateLimitPerMinute; !a.P.Role.AtLeast(authz.RoleAdmin) && def > 0 && r != nil && *r > def {
-		return apierr.New(apierr.Validation, "rate_limit_per_minute may not exceed the default of %d requests per minute", def)
+	if def := c.Settings().DefaultRateLimitPerMinute; !a.P.Role.AtLeast(authz.RoleAdmin) && def > 0 && r > def {
+		return apierr.New(apierr.Validation, "%s may not exceed the default of %d requests per minute", field, def)
 	}
 	return nil
+}
+
+// keyModelLimits validates the per-model rate limits of a key owned by
+// owner. Entries equal to old (the stored limits) are not checked against
+// the default again, so users can edit keys whose limits an admin raised;
+// stored entries of models that are gone or no longer usable are dropped.
+func (c *Core) keyModelLimits(ctx context.Context, a Actor, owner *authz.Principal, in, old map[string]int) (map[string]int, error) {
+	if len(in) > 1000 {
+		return nil, apierr.New(apierr.Validation, "too many model_rate_limits")
+	}
+	out := make(map[string]int, len(in))
+	for id, r := range in {
+		prev, stored := old[id]
+		ids, err := c.keyDeployments(ctx, owner, []string{id})
+		if err != nil {
+			if stored {
+				continue
+			}
+			return nil, err
+		}
+		if !stored || prev != r {
+			if err := c.checkKeyRateLimit(a, "model_rate_limits."+id, r); err != nil {
+				return nil, err
+			}
+		}
+		out[ids[0]] = r
+	}
+	return out, nil
 }
 
 // keyDeployments validates the deployment list of a key owned by owner.
@@ -499,8 +536,8 @@ func (c *Core) keyDeployments(ctx context.Context, owner *authz.Principal, in []
 		if err != nil || !owner.UserCanUse(DeploymentRef(d)) {
 			return nil, apierr.New(apierr.Validation, "deployment %s does not exist or the key owner cannot use it", id)
 		}
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
+		if !slices.Contains(ids, d.ID) {
+			ids = append(ids, d.ID)
 		}
 	}
 	return ids, nil
@@ -517,6 +554,7 @@ type APIKeyUpdate struct {
 	ClearExpiry        bool
 	RateLimitPerMinute *int
 	ClearRateLimit     bool
+	ModelRateLimits    map[string]int // replaces all entries; nil = unchanged
 }
 
 // editableKey loads a key the actor may manage (sessions only) and the
@@ -546,7 +584,7 @@ func (c *Core) editableKey(ctx context.Context, a Actor, id, what string) (*stor
 	return k, owner, nil
 }
 
-// UpdateAPIKey edits a key's name, scopes, models, expiry and rate limit
+// UpdateAPIKey edits a key's name, scopes, models, expiry and rate limits
 // (own keys, or any for admins; sessions only). The secret stays the same.
 // Event streams opened with the key are closed when its access changed.
 func (c *Core) UpdateAPIKey(ctx context.Context, a Actor, id string, in APIKeyUpdate) (*store.APIKey, error) {
@@ -586,10 +624,18 @@ func (c *Core) UpdateAPIKey(ctx context.Context, a Actor, id string, in APIKeyUp
 	case in.ClearRateLimit:
 		k.RateLimitPerMinute = nil
 	case in.RateLimitPerMinute != nil:
-		if err := c.checkKeyRateLimit(a, in.RateLimitPerMinute); err != nil {
-			return nil, err
+		// An unchanged value (e.g. raised by an admin) may be sent back.
+		if old.RateLimitPerMinute == nil || *old.RateLimitPerMinute != *in.RateLimitPerMinute {
+			if err := c.checkKeyRateLimit(a, "rate_limit_per_minute", *in.RateLimitPerMinute); err != nil {
+				return nil, err
+			}
 		}
 		k.RateLimitPerMinute = in.RateLimitPerMinute
+	}
+	if in.ModelRateLimits != nil {
+		if k.ModelRateLimits, err = c.keyModelLimits(ctx, a, owner, in.ModelRateLimits, old.ModelRateLimits); err != nil {
+			return nil, err
+		}
 	}
 	if err := c.Store.Q().UpdateAPIKey(ctx, k); err != nil {
 		return nil, err
@@ -600,7 +646,8 @@ func (c *Core) UpdateAPIKey(ctx context.Context, a Actor, id string, in APIKeyUp
 		c.closeStreams(func(p *authz.Principal) bool { return p.Key != nil && p.Key.ID == id })
 	}
 	c.Audit(ctx, a, "api_key.update", "api_key", id, map[string]any{"name": k.Name, "owner": k.UserID, "scopes": k.Scopes,
-		"all_models": k.AllModels, "deployments": k.DeploymentIDs, "expires_at": k.ExpiresAt, "rate_limit_per_minute": k.RateLimitPerMinute})
+		"all_models": k.AllModels, "deployments": k.DeploymentIDs, "expires_at": k.ExpiresAt, "rate_limit_per_minute": k.RateLimitPerMinute,
+		"model_rate_limits": k.ModelRateLimits})
 	return k, nil
 }
 

@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -81,15 +82,22 @@ func limitKey(p *authz.Principal) string {
 	return "user:" + p.UserID
 }
 
-// RateLimit enforces the request rate: the key's own limit, else the
-// default from settings (which also applies to web sessions, per user).
-func (g *Gateway) RateLimit(p *authz.Principal, keyLimit *int) error {
-	limit := g.Core.Settings().DefaultRateLimitPerMinute
-	if keyLimit != nil && p.Key != nil {
-		limit = *keyLimit
+// RateLimit enforces the request rate for a call to m: the key's limit for
+// this model (counted separately per model), else the key's general limit,
+// else the default from settings (which also applies to web sessions, per
+// user).
+func (g *Gateway) RateLimit(p *authz.Principal, m core.Model, keyLimit *int) error {
+	limit, bucket, what := g.Core.Settings().DefaultRateLimitPerMinute, limitKey(p), ""
+	if p.Key != nil {
+		if keyLimit != nil {
+			limit = *keyLimit
+		}
+		if n, ok := p.Key.ModelRateLimits[m.D.ID]; ok {
+			limit, bucket, what = n, bucket+":model:"+m.D.ID, fmt.Sprintf(" for model %q", m.D.Slug)
+		}
 	}
-	if ok, wait := g.limiter.Allow(limitKey(p), limit, limit); !ok {
-		e := apierr.New(apierr.RateLimited, "rate limit of %d requests per minute exceeded", limit)
+	if ok, wait := g.limiter.Allow(bucket, limit, limit); !ok {
+		e := apierr.New(apierr.RateLimited, "rate limit of %d requests per minute exceeded%s", limit, what)
 		e.RetryAfter = int(wait/time.Second) + 1
 		return e
 	}

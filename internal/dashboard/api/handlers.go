@@ -360,18 +360,19 @@ func (a *API) listKeys(w http.ResponseWriter, r *http.Request, ac core.Actor) er
 
 func (a *API) createKey(w http.ResponseWriter, r *http.Request, ac core.Actor) error {
 	var req struct {
-		Name               string     `json:"name"`
-		Scopes             []string   `json:"scopes"`
-		AllModels          bool       `json:"all_models"`
-		DeploymentIDs      []string   `json:"deployment_ids"`
-		ExpiresAt          *time.Time `json:"expires_at"`
-		RateLimitPerMinute *int       `json:"rate_limit_per_minute"`
+		Name               string         `json:"name"`
+		Scopes             []string       `json:"scopes"`
+		AllModels          bool           `json:"all_models"`
+		DeploymentIDs      []string       `json:"deployment_ids"`
+		ExpiresAt          *time.Time     `json:"expires_at"`
+		RateLimitPerMinute *int           `json:"rate_limit_per_minute"`
+		ModelRateLimits    map[string]int `json:"model_rate_limits"`
 	}
 	if err := httpx.DecodeJSON(w, r, a.Cfg.MaxBodyBytes, &req, true); err != nil {
 		return err
 	}
 	k, secret, err := a.Core.CreateAPIKey(r.Context(), ac, core.APIKeyInput{Name: req.Name, Scopes: req.Scopes, AllModels: req.AllModels,
-		DeploymentIDs: req.DeploymentIDs, ExpiresAt: req.ExpiresAt, RateLimitPerMinute: req.RateLimitPerMinute})
+		DeploymentIDs: req.DeploymentIDs, ExpiresAt: req.ExpiresAt, RateLimitPerMinute: req.RateLimitPerMinute, ModelRateLimits: req.ModelRateLimits})
 	if err != nil {
 		return err
 	}
@@ -392,11 +393,13 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, ac core.Actor) e
 		DeploymentIDs      []string        `json:"deployment_ids"`
 		ExpiresAt          json.RawMessage `json:"expires_at"`
 		RateLimitPerMinute json.RawMessage `json:"rate_limit_per_minute"`
+		ModelRateLimits    map[string]int  `json:"model_rate_limits"`
 	}
 	if err := httpx.DecodeJSON(w, r, a.Cfg.MaxBodyBytes, &req, true); err != nil {
 		return err
 	}
-	in := core.APIKeyUpdate{Name: req.Name, Scopes: req.Scopes, AllModels: req.AllModels, DeploymentIDs: req.DeploymentIDs}
+	in := core.APIKeyUpdate{Name: req.Name, Scopes: req.Scopes, AllModels: req.AllModels, DeploymentIDs: req.DeploymentIDs,
+		ModelRateLimits: req.ModelRateLimits}
 	if req.Scopes != nil && len(req.Scopes) == 0 {
 		return apierr.New(apierr.Validation, "at least one scope is required")
 	}

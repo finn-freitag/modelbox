@@ -145,7 +145,10 @@ export function ApiKeys() {
                           </span>
                         )}
                       </td>
-                      <td className="small">{k.rate_limit_per_minute ? `${k.rate_limit_per_minute}/min` : <span className="muted">default</span>}</td>
+                      <td className="small">
+                        {k.rate_limit_per_minute ? `${k.rate_limit_per_minute}/min` : <span className="muted">default</span>}
+                        <ModelLimits limits={k.model_rate_limits ?? {}} slugOf={slugOf} />
+                      </td>
                       <td className="small">
                         {!k.expires_at ? <span className="muted">never</span> : expired ? <Badge tone="error">expired</Badge> : <span title={formatDateTime(k.expires_at)}>{formatRelative(k.expires_at)}</span>}
                       </td>
@@ -212,6 +215,19 @@ export function ApiKeys() {
   )
 }
 
+/** Summary of a key's per-model rate limits; the tooltip lists all of them. */
+function ModelLimits({ limits, slugOf }: { limits: Record<string, number>; slugOf: Map<string, string> }) {
+  const entries = Object.entries(limits)
+  if (entries.length === 0) return null
+  return (
+    <div className="muted" title={entries.map(([id, n]) => `${slugOf.get(id) ?? 'unavailable'}: ${n}/min`).join('\n')}>
+      {entries.length === 1 ? `${slugOf.get(entries[0][0]) ?? 'unavailable'}: ${entries[0][1]}/min` : `${entries.length} models with own limit`}
+    </div>
+  )
+}
+
+const validRate = (s: string) => /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= 100000
+
 /** Expiry choice: days from now, 0 = never, -1 = keep the current expiry (edit only). */
 const KEEP = -1
 
@@ -225,7 +241,15 @@ function KeyDialog({ existing, onClose }: { existing?: ApiKey; onClose: () => vo
   const [ids, setIds] = useState<string[]>(existing?.deployment_ids ?? [])
   const [days, setDays] = useState(existing ? KEEP : 90)
   const [rate, setRate] = useState(existing?.rate_limit_per_minute ? String(existing.rate_limit_per_minute) : '')
+  const [modelRates, setModelRates] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(existing?.model_rate_limits ?? {}).map(([id, n]) => [id, String(n)])),
+  )
   const [created, setCreated] = useState<ApiKeyCreated | null>(null)
+  // Only limits of models the key can use are shown and saved.
+  const usable = (id: string) => allModels || ids.includes(id)
+  const limitModels = (models.data ?? []).filter((m) => !!m.id && usable(m.id))
+  const setRates = Object.entries(modelRates).filter(([id, v]) => v && usable(id))
+  const modelLimits = () => Object.fromEntries(setRates.map(([id, v]) => [id, Number(v)]))
   const expiresAt = days > 0 ? new Date(Date.now() + days * 86400000).toISOString() : null
   const create = useAction(
     () =>
@@ -236,6 +260,7 @@ function KeyDialog({ existing, onClose }: { existing?: ApiKey; onClose: () => vo
         deployment_ids: allModels ? [] : ids,
         expires_at: expiresAt,
         rate_limit_per_minute: rate ? Number(rate) : null,
+        model_rate_limits: modelLimits(),
       }),
     { invalidate: [qk.apiKeys(false), qk.apiKeys(true)], onSuccess: setCreated },
   )
@@ -247,6 +272,7 @@ function KeyDialog({ existing, onClose }: { existing?: ApiKey; onClose: () => vo
         all_models: allModels,
         deployment_ids: allModels ? [] : ids,
         rate_limit_per_minute: rate ? Number(rate) : null,
+        model_rate_limits: modelLimits(),
       }
       if (days !== KEEP) req.expires_at = expiresAt
       return api.updateApiKey(existing!.id, req)
@@ -254,8 +280,9 @@ function KeyDialog({ existing, onClose }: { existing?: ApiKey; onClose: () => vo
     { invalidate: [qk.apiKeys(false), qk.apiKeys(true)], success: 'API key updated', onSuccess: onClose },
   )
   const save = existing ? update : create
-  const rateErr = rate && (!/^\d+$/.test(rate) || Number(rate) < 1 || Number(rate) > 100000) ? 'Enter 1–100000 or leave empty' : undefined
-  const problem = !name.trim() ? 'Enter a name' : scopes.length === 0 ? 'Select at least one scope' : !allModels && ids.length === 0 ? 'Select at least one model' : rateErr
+  const rateErr = rate && !validRate(rate) ? 'Enter 1–100000 or leave empty' : undefined
+  const modelRateErr = setRates.some(([, v]) => !validRate(v)) ? 'Model rate limits must be 1–100000 or empty' : undefined
+  const problem = !name.trim() ? 'Enter a name' : scopes.length === 0 ? 'Select at least one scope' : !allModels && ids.length === 0 ? 'Select at least one model' : (rateErr ?? modelRateErr)
   // Editing another user's key (admins): show every scope, the server checks the owner's role.
   const foreign = !!existing && existing.user_id !== me.user.id
   const allowedScopes = SCOPES.filter((s) => s.id !== 'manage' || can('deployments.create') || foreign || scopes.includes('manage'))
@@ -369,6 +396,30 @@ function KeyDialog({ existing, onClose }: { existing?: ApiKey; onClose: () => vo
             <input value={rate} inputMode="numeric" placeholder="default" onChange={(e) => setRate(e.target.value)} />
           </Field>
         </div>
+        {limitModels.length > 0 && (
+          <fieldset className="fieldset">
+            <legend className="field-label">Rate limits per model (requests/min)</legend>
+            <p className="muted small">A model with its own limit is counted separately. Models left empty share the key&apos;s rate limit above.</p>
+            <ul className="check-list">
+              {limitModels.map((m) => (
+                <li key={m.slug}>
+                  <label className="model-rate">
+                    <span>
+                      {m.name} <code className="muted small">{m.slug}</code>
+                    </span>
+                    <input
+                      value={modelRates[m.id!] ?? ''}
+                      inputMode="numeric"
+                      placeholder="shared"
+                      aria-invalid={!!modelRates[m.id!] && !validRate(modelRates[m.id!])}
+                      onChange={(e) => setModelRates({ ...modelRates, [m.id!]: e.target.value.trim() })}
+                    />
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+        )}
       </div>
     </Modal>
   )

@@ -449,6 +449,7 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
       deployment_ids: req.deployment_ids ?? [],
       expires_at: req.expires_at ?? null,
       rate_limit_per_minute: req.rate_limit_per_minute ?? null,
+      model_rate_limits: req.model_rate_limits ?? {},
       last_used_at: null,
       created_at: now(),
     }

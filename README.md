@@ -182,10 +182,10 @@ Progress (download, verification, warm-up) is live in **Deployments**.
 ### 5. Create an API key and use the models
 
 **API keys → Create key**: scopes `inference` (`/v1`, native API), `mcp` (`/mcp`), `manage`
-(management API, installers/admins), all models or a selection, optional expiry and rate limit
+(management API, installers/admins), all models or a selection, optional expiry and rate limit, also per model
 (default 120 requests/min and 4 concurrent requests per key, see **Settings**). Creating keys, users, roles,
 passwords and settings always needs a logged-in session – API keys cannot do it.
-The secret is shown once; keys can be edited later (name, scopes, models, expiry, rate limit) or rotated
+The secret is shown once; keys can be edited later (name, scopes, models, expiry, rate limits) or rotated
 (new secret, same settings). Each model page has copy-paste snippets.
 
 **OpenAI SDK** (Python; any OpenAI-compatible client works the same way):

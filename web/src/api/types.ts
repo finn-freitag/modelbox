@@ -96,6 +96,8 @@ export interface ApiKey {
   deployment_ids: string[]
   expires_at?: string | null
   rate_limit_per_minute?: number | null
+  /** Deployment id → requests/min; replaces the general limit for that model (counted separately). */
+  model_rate_limits?: Record<string, number>
   last_used_at?: string | null
   created_at: string
 }
@@ -107,9 +109,10 @@ export interface ApiKeyCreate {
   deployment_ids?: string[]
   expires_at?: string | null
   rate_limit_per_minute?: number | null
+  model_rate_limits?: Record<string, number>
 }
 
-/** PATCH body: absent = unchanged, null = clear (expiry / own rate limit). */
+/** PATCH body: absent = unchanged, null = clear (expiry / own rate limit); model_rate_limits replaces all entries. */
 export interface ApiKeyUpdate {
   name?: string
   scopes?: ApiKeyScope[]
@@ -117,6 +120,7 @@ export interface ApiKeyUpdate {
   deployment_ids?: string[]
   expires_at?: string | null
   rate_limit_per_minute?: number | null
+  model_rate_limits?: Record<string, number>
 }
 
 export interface ApiKeyCreated {

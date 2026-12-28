@@ -377,7 +377,7 @@ func (s *Server) call(ctx context.Context, pi principalInfo, tool string, ms []c
 	if !slices.Contains(m.D.Template.EffectiveMCPTools(), tool) {
 		return toolError(apierr.New(apierr.Validation, "model %q does not offer tool %s", slug, tool))
 	}
-	if err := s.GW.RateLimit(pi.p, pi.rateLimit); err != nil {
+	if err := s.GW.RateLimit(pi.p, m, pi.rateLimit); err != nil {
 		return toolError(err)
 	}
 	release, err := s.GW.Acquire(pi.p)
@@ -560,6 +560,9 @@ func toolError(err error) *mcp.CallToolResult {
 	msg := e.Message
 	if !ok {
 		msg = "internal error"
+	}
+	if e.RetryAfter > 0 {
+		msg += fmt.Sprintf("; retry after %d s", e.RetryAfter)
 	}
 	r := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "error (" + string(e.Code) + "): " + msg}}}
 	r.IsError = true
