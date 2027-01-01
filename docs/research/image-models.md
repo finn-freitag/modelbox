@@ -87,7 +87,7 @@ Prompt-following benchmarks, **published by the vendors** (HiDream and ERNIE mod
 | **Upscale, faithful** | **Kandinsky ImageSR 2.0 Flash** (2B, 2.1 GB) / 4B (4.2 GB) | MIT | `sd-server` scripts | 1x/2x/4x, `creativity` 0–8: low keeps text |
 | Upscale, restoration | SeedVR2 3B / 7B (3.4 / 8.3 GB) | Apache-2.0 | `sd-server` scripts (experimental) | no prompt |
 | Upscale, tiny and fast | Real-ESRGAN | BSD-3-Clause | `sd-server` scripts | invents the least |
-| **Background removal** | **BiRefNet** (0.44 GB) and variants | MIT | rembg, CPU ok | returns RGBA or the mask |
+| **Background removal** | **BiRefNet** (0.97 GB, lite 0.22 GB); IS-Net (0.18 GB, Apache-2.0) for small servers | MIT | rembg, CPU ok | returns RGBA or the mask; BiRefNet needs 7 to 8 GB RAM while it works, IS-Net 1 GB |
 | Background removal, newest | BEN3 (0.46 GB) | MIT, but built on DINOv3 (own licence) | rembg | clarify DINOv3 terms first; the open version lacks the vendor's fusion network |
 | **Extract "the red car"** | **SAM 3.1** (text and/or boxes → all instances) | SAM License: commercial use allowed, military etc. prohibited; gated download | vLLM-Omni, ~2.2 GiB GPU memory | earlier research excluded it for its licence; "conditional" fits better |
 | Select by click / box | SAM 2.1 (large 0.9 GB) | Apache-2.0 | no ready server; rembg only has the original SAM | needs a small own server |
@@ -228,6 +228,8 @@ klein 4B Q4_K_M + Qwen3-4B Q4_K_M, 512×512, 4 steps, weights loaded from disk p
 
 ## 7. Plan
 
+Phases 1 and 2 are implemented (with IS-Net as an addition).
+
 | Phase | Content |
 |---|---|
 | 1 | multi-file `ModelRef`; `sd-server` driver; `image-gen` + `image-edit` on `/v1` and native; job API; UI playground with mask brush; FLUX.2 klein 4B, Z-Image-Turbo, Qwen-Image-2512, Qwen-Image-Edit-2511 |
@@ -240,7 +242,8 @@ klein 4B Q4_K_M + Qwen3-4B Q4_K_M, 512×512, 4 steps, weights loaded from disk p
 - Own side-by-side test of the candidates for prompt adherence (same 20–30 prompts), since independent numbers are missing for
   half of them.
 - Ming-Image-0.2: the sd.cpp guide and the vLLM-Omni recipe name only 0.1.
-- Upscaling, layers, rembg and SAM 3.1 were researched from docs, not run.
+- Run on a CPU so far: FLUX.2 klein 4B (create, edit, mask), Real-ESRGAN, Kandinsky Flash, IS-Net and BiRefNet. Researched from
+  docs only: Z-Image, the Qwen-Image models including layers, SAM 3.1.
 - Licences of LaMa and MI-GAN weights.
 
 ## Sources

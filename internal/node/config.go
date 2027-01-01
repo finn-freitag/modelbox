@@ -331,7 +331,7 @@ func (c *Config) Validate() error {
 		add("limits must not be negative")
 	}
 	if len(c.Drivers) == 0 {
-		add("no drivers configured (drivers: {ollama: {...}, whispercpp: {...}, sdcpp: {...}})")
+		add("no drivers configured (drivers: {ollama: {...}, whispercpp: {...}, sdcpp: {...}, rembg: {...}})")
 	}
 	for _, name := range c.DriverNames() {
 		if _, ok := drivers.Get(name); !ok {

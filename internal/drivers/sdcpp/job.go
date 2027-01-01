@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/finn-freitag/modelbox/internal/catalog"
 	"github.com/finn-freitag/modelbox/internal/drivers"
 	"github.com/finn-freitag/modelbox/internal/drivers/filestore"
 	"github.com/finn-freitag/modelbox/internal/imageapi"
+	modelboxv1 "github.com/finn-freitag/modelbox/internal/proto/modelbox/v1"
 )
 
 const (
@@ -33,6 +36,7 @@ type imgGen struct {
 	InitImage      string   `json:"init_image,omitempty"`
 	RefImages      []string `json:"ref_images,omitempty"`
 	MaskImage      string   `json:"mask_image,omitempty"`
+	Layers         *int64   `json:"qwen_image_layers,omitempty"`
 	SampleParams   sample   `json:"sample_params"`
 	Tiling         *tiling  `json:"vae_tiling_params,omitempty"`
 	OutputFormat   *string  `json:"output_format,omitempty"`
@@ -80,6 +84,11 @@ type job struct {
 		Images       []struct {
 			B64 string `json:"b64_json"`
 		} `json:"images"`
+		// Media are the results of a script.
+		Media []struct {
+			MimeType string `json:"mime_type"`
+			B64      string `json:"b64_json"`
+		} `json:"media"`
 	} `json:"result"`
 	Error *struct {
 		Code    string `json:"code"`
@@ -99,13 +108,62 @@ func (j *job) event() imageapi.Event {
 	return ev
 }
 
-// build translates a request for dep.
-func (d *Driver) build(ctx context.Context, dep *drivers.Deployment, r *imageapi.Request) (*imgGen, error) {
+// images returns the results and their format.
+func (j *job) images() (out []string, format string) {
+	if j.Result == nil {
+		return nil, ""
+	}
+	format = j.Result.OutputFormat
+	for _, im := range j.Result.Images {
+		out = append(out, im.B64)
+	}
+	for _, m := range j.Result.Media {
+		if m.B64 != "" { // empty if larger than sd-server hands over
+			out, format = append(out, m.B64), strings.TrimPrefix(m.MimeType, "image/")
+		}
+	}
+	return out, format
+}
+
+// run is a request translated for sd-server.
+type run struct {
+	path string
+	body any
+	// skip is the number of leading images of the result that are not wanted.
+	skip int
+}
+
+// prepare translates a request for dep.
+func (d *Driver) prepare(ctx context.Context, dep *drivers.Deployment, r *imageapi.Request) (*run, error) {
 	set, err := fileSet(dep)
 	if err != nil {
 		return nil, err
 	}
-	if r.Prompt == "" {
+	_, script := scripts[set.GetRecipe()]
+	if script != (r.Op == imageapi.OpUpscale) || (r.Op == imageapi.OpLayers) != (set.GetRecipe() == catalog.RecipeLayers) {
+		return nil, fmt.Errorf("this model cannot do %q", r.Op)
+	}
+	if script {
+		s, err := d.script(set, r)
+		if err != nil {
+			return nil, err
+		}
+		return &run{path: "/sdcpp/v1/dgl/jobs", body: s}, nil
+	}
+	g, err := d.build(ctx, set, r)
+	if err != nil {
+		return nil, err
+	}
+	out := &run{path: "/sdcpp/v1/img_gen", body: g}
+	if r.Op == imageapi.OpLayers {
+		out.skip = 1 // the whole picture
+	}
+	return out, nil
+}
+
+// build translates everything but upscaling.
+func (d *Driver) build(ctx context.Context, set *modelboxv1.FileSet, r *imageapi.Request) (*imgGen, error) {
+	if r.Prompt == "" && r.Op != imageapi.OpLayers {
 		return nil, errors.New("prompt is required")
 	}
 	o := r.Options
@@ -150,6 +208,12 @@ func (d *Driver) build(ctx context.Context, dep *drivers.Deployment, r *imageapi
 			}
 			g.InitImage, g.MaskImage, g.Strength = r.Images[0], r.Mask, &strength
 		}
+	case imageapi.OpLayers:
+		if len(r.Images) != 1 || r.Mask != "" {
+			return nil, errors.New("exactly one image is required")
+		}
+		png := "png" // for the transparency
+		g.RefImages, g.Layers, g.OutputFormat = r.Images, o.Layers, &png
 	default:
 		return nil, fmt.Errorf("unknown operation %q", r.Op)
 	}
@@ -158,13 +222,13 @@ func (d *Driver) build(ctx context.Context, dep *drivers.Deployment, r *imageapi
 
 // submit starts a job. sd-server learns about new files by rescanning, which
 // it may have missed while it was restarting.
-func (d *Driver) submit(ctx context.Context, g *imgGen) (*job, error) {
+func (d *Driver) submit(ctx context.Context, r *run) (*job, error) {
 	var j job
-	err := d.call(ctx, http.MethodPost, "/sdcpp/v1/img_gen", g, &j)
+	err := d.call(ctx, http.MethodPost, r.path, r.body, &j)
 	var ae *apiErr
 	if errors.As(err, &ae) && ae.code == "invalid_model_config" {
 		if d.refresh(ctx) == nil {
-			err = d.call(ctx, http.MethodPost, "/sdcpp/v1/img_gen", g, &j)
+			err = d.call(ctx, http.MethodPost, r.path, r.body, &j)
 		}
 	}
 	if err != nil {
@@ -193,14 +257,15 @@ func (d *Driver) ServeInference(w http.ResponseWriter, r *http.Request, dep *dri
 		drivers.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid image request: "+err.Error())
 		return
 	}
-	g, err := d.build(ctx, dep, &req)
+	g, err := d.prepare(ctx, dep, &req)
 	req.Images, req.Mask = nil, "" // g holds what is needed
+	skip := 0
 	var j *job
 	if err == nil {
 		release := d.use(dep)
 		defer release()
 		j, err = d.submit(ctx, g)
-		g = nil
+		skip, g = g.skip, nil
 	} else if ae := (*apiErr)(nil); !errors.As(err, &ae) && !isNetErr(err) {
 		drivers.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -228,7 +293,7 @@ func (d *Driver) ServeInference(w http.ResponseWriter, r *http.Request, dep *dri
 	w.WriteHeader(http.StatusOK)
 	enc := json.NewEncoder(w)
 	rc := http.NewResponseController(w)
-	d.follow(ctx, j.ID, func(ev imageapi.Event) error {
+	d.follow(ctx, j.ID, skip, func(ev imageapi.Event) error {
 		if err := enc.Encode(ev); err != nil {
 			return err
 		}
@@ -241,8 +306,9 @@ func isNetErr(err error) bool {
 	return errors.As(err, &ne)
 }
 
-// follow polls a job until it ends and sends its events.
-func (d *Driver) follow(ctx context.Context, id string, send func(imageapi.Event) error) {
+// follow polls a job until it ends and sends its events; the first skip images
+// of the result are left out.
+func (d *Driver) follow(ctx context.Context, id string, skip int, send func(imageapi.Event) error) {
 	finished := false
 	defer func() {
 		if finished {
@@ -281,13 +347,10 @@ func (d *Driver) follow(ctx context.Context, id string, send func(imageapi.Event
 			case "completed":
 				finished = true
 				ev := imageapi.Event{Status: imageapi.StatusDone, Progress: imageapi.Progress{ElapsedMS: j.Progress.ElapsedMS}}
-				if j.Result != nil {
-					ev.Format = j.Result.OutputFormat
-					for _, im := range j.Result.Images {
-						ev.Images = append(ev.Images, im.B64)
-					}
-				}
-				if len(ev.Images) == 0 {
+				ev.Images, ev.Format = j.images()
+				if len(ev.Images) > skip {
+					ev.Images = ev.Images[skip:]
+				} else {
 					ev = imageapi.Event{Status: imageapi.StatusFailed, Error: "the image backend returned no image"}
 				}
 				_ = send(ev)

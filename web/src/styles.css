@@ -178,7 +178,7 @@ button {
   font: inherit;
   color: inherit;
 }
-input:not([type='checkbox']):not([type='radio']),
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
 select,
 textarea {
   width: 100%;
@@ -205,6 +205,13 @@ select:disabled,
 textarea:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+input[type='range'] {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  accent-color: var(--accent);
 }
 input[type='checkbox'],
 input[type='radio'] {
@@ -1589,6 +1596,47 @@ input[type='radio'] {
 }
 .mask-size input {
   width: 110px;
+}
+.image-source {
+  align-self: center;
+  max-width: 100%;
+  max-height: 50vh;
+  border-radius: var(--radius);
+}
+/* Shows what is transparent. */
+.checker {
+  background: repeating-conic-gradient(#c9cfcf 0% 25%, #f4f6f6 0% 50%) 0 0 / 20px 20px;
+}
+.image-next {
+  width: auto;
+  max-width: 100%;
+}
+.image-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.mask-stage .image-before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.image-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 3px rgb(0 0 0 / 70%);
+}
+.image-slider {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.image-slider input {
+  flex: 1;
 }
 /* The canvas covers the image exactly. */
 .mask-stage {

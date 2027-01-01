@@ -395,12 +395,21 @@ export function DeployDialog({ template, onClose }: { template?: TemplateDetail;
 
 const OLLAMA_NAME_RE = /^(?:hf\.co\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?|[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)?(?::[A-Za-z0-9._-]+)?)$/
 const HF_URL_RE = /^https:\/\/huggingface\.co\/[^?#\s]+\.(bin|gguf)$/
+const ONNX_URL_RE = /^https:\/\/huggingface\.co\/[^?#\s]+\.onnx$/
 const SHA_RE = /^[0-9a-f]{64}$/
 const PART_URL_RE = /^https:\/\/huggingface\.co\/[^?#\s]+\.(safetensors|gguf|json)$/
 const RECIPE_RE = /^[a-z0-9][a-z0-9._-]*$/
 /** Slots of stable-diffusion.cpp recipes (internal/catalog SDCPPRoles). */
-const PART_ROLES = ['diffusion_model', 'llm', 'llm_vision', 'vae', 'model', 'clip_l', 'clip_g', 't5xxl', 'clip_vision', 'high_noise_diffusion_model', 'uncond_diffusion_model', 'tae', 'tokenizer']
+const PART_ROLES = ['diffusion_model', 'llm', 'llm_vision', 'vae', 'model', 'clip_l', 'clip_g', 't5xxl', 'clip_vision', 'high_noise_diffusion_model', 'uncond_diffusion_model', 'tae', 'tokenizer', 'upscaler']
+/** Recipes of modelbox with a fixed task; all others generate or edit (internal/catalog recipeCaps). */
+const RECIPE_CAPS: Record<string, Capability[]> = {
+  'upscale-esrgan': ['image-upscale'],
+  'upscale-kandinsky-flash': ['image-upscale'],
+  'qwen-image-layered': ['image-layers'],
+}
 const IMAGE_CAPS: Capability[] = ['image-gen', 'image-edit']
+/** Model architectures of rembg (internal/catalog RembgModels). */
+const REMBG_MODELS = ['isnet-general-use', 'birefnet-general', 'birefnet-general-lite', 'birefnet-portrait', 'silueta', 'u2net', 'u2netp']
 type Part = { role: string; url: string; sha: string }
 const partName = (url: string) => url.trim().split('/').pop() ?? ''
 
@@ -416,13 +425,16 @@ function useCustomModelState() {
     { role: 'llm', url: '', sha: '' },
     { role: 'vae', url: '', sha: '' },
   ])
-  const [imageCaps, setImageCaps] = useState<Capability[]>(['image-gen'])
+  const [selectedCaps, setImageCaps] = useState<Capability[]>(['image-gen'])
+  const fixedCaps = RECIPE_CAPS[recipe.trim()]
+  const imageCaps = fixedCaps ?? selectedCaps
+  const [rembgModel, setRembgModel] = useState(REMBG_MODELS[0])
   const [ram, setRam] = useState('4G')
   const [disk, setDisk] = useState('4G')
   const [vram, setVram] = useState('')
   const [gpu, setGpu] = useState(false)
   const [prompt, setPrompt] = useState('')
-  const filename = url.split('/').pop() ?? ''
+  const filename = driver === 'rembg' ? `${rembgModel}.onnx` : (url.split('/').pop() ?? '')
   const error =
     driver === 'ollama'
       ? !OLLAMA_NAME_RE.test(name.trim())
@@ -438,8 +450,8 @@ function useCustomModelState() {
               : imageCaps.length === 0
                 ? 'Select at least one capability'
                 : undefined
-      : !HF_URL_RE.test(url.trim())
-        ? 'Enter a https://huggingface.co/… URL of a .bin or .gguf file'
+      : !(driver === 'rembg' ? ONNX_URL_RE : HF_URL_RE).test(url.trim())
+        ? `Enter a https://huggingface.co/… URL of ${driver === 'rembg' ? 'an .onnx' : 'a .bin or .gguf'} file`
         : !SHA_RE.test(sha.trim().toLowerCase())
           ? 'The SHA-256 checksum (64 hex characters) is required'
           : undefined
@@ -453,15 +465,15 @@ function useCustomModelState() {
         : driver === 'sdcpp'
           ? { recipe: recipe.trim(), files: parts.map((p) => ({ role: p.role, url: p.url.trim(), sha256: p.sha.trim().toLowerCase(), filename: partName(p.url) })) }
           : { url: url.trim(), sha256: sha.trim().toLowerCase(), filename },
-    capabilities: driver === 'whispercpp' ? ['stt'] : driver === 'sdcpp' ? imageCaps : caps,
+    capabilities: driver === 'whispercpp' ? ['stt'] : driver === 'rembg' ? ['image-cutout'] : driver === 'sdcpp' ? imageCaps : caps,
     requirements: { ram: parseBytes(ram) ?? 0, disk: parseBytes(disk) ?? 0, ...(vram ? { vram: parseBytes(vram) ?? 0 } : {}), prefers_gpu: gpu },
     ...(driver === 'ollama' && prompt.trim() ? { system_prompt: prompt.trim() } : {}),
   }
   return {
-    recipe, setRecipe, parts, setParts, imageCaps, setImageCaps,
+    recipe, setRecipe, parts, setParts, imageCaps, setImageCaps, fixedCaps, rembgModel, setRembgModel,
     driver, setDriver, name, setName, url, setUrl, sha, setSha, caps, setCaps, ram, setRam, disk, setDisk, vram, setVram, gpu, setGpu, prompt, setPrompt,
     value,
-    displayName: (driver === 'ollama' ? name.split('/').pop()?.replace(':', '-') : driver === 'sdcpp' ? recipe.trim() : filename.replace(/\.(bin|gguf)$/, '')) ?? '',
+    displayName: (driver === 'ollama' ? name.split('/').pop()?.replace(':', '-') : driver === 'sdcpp' ? recipe.trim() : filename.replace(/\.(bin|gguf|onnx)$/, '')) ?? '',
     error: error ?? (caps.length === 0 && driver === 'ollama' ? 'Select at least one capability' : sizeErr),
   }
 }
@@ -470,12 +482,16 @@ function ImageModelFields({ st }: { st: ReturnType<typeof useCustomModelState> }
   const set = (i: number, p: Partial<Part>) => st.setParts((l) => l.map((x, k) => (k === i ? { ...x, ...p } : x)))
   return (
     <>
-      <Field label="Recipe" hint="Name of a built-in recipe of stable-diffusion.cpp. It says which files the model consists of.">
+      <Field label="Recipe" hint="Name of a built-in recipe of stable-diffusion.cpp, or upscale-esrgan / upscale-kandinsky-flash. It says which files the model consists of.">
         <input className="mono" value={st.recipe} spellCheck={false} onChange={(e) => st.setRecipe(e.target.value)} placeholder="z-image-turbo" />
       </Field>
-      <Field label="Capabilities">
-        <ChipSelect label="Capabilities" options={IMAGE_CAPS} value={st.imageCaps} onChange={st.setImageCaps} render={capabilityLabel} />
-      </Field>
+      {st.fixedCaps ? (
+        <p className="muted small">This recipe is for: {st.fixedCaps.map(capabilityLabel).join(', ')}.</p>
+      ) : (
+        <Field label="Capabilities">
+          <ChipSelect label="Capabilities" options={IMAGE_CAPS} value={st.imageCaps} onChange={st.setImageCaps} render={capabilityLabel} />
+        </Field>
+      )}
       {st.parts.map((p, i) => (
         <fieldset key={i} className="stack model-part">
           <legend className="sr-only">File {i + 1}</legend>
@@ -519,6 +535,7 @@ function CustomModelFields({ st, allowed }: { st: ReturnType<typeof useCustomMod
           { id: 'ollama', label: 'Ollama model' },
           { id: 'whispercpp', label: 'Whisper (whisper.cpp)' },
           { id: 'sdcpp', label: 'Image model (stable-diffusion.cpp)' },
+          { id: 'rembg', label: 'Background removal (rembg)' },
         ]}
       />
       {st.driver === 'ollama' ? (
@@ -527,7 +544,7 @@ function CustomModelFields({ st, allowed }: { st: ReturnType<typeof useCustomMod
             <input className="mono" value={st.name} spellCheck={false} onChange={(e) => st.setName(e.target.value)} placeholder="hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M" />
           </Field>
           <Field label="Capabilities">
-            <ChipSelect label="Capabilities" options={CAPABILITIES.filter((c) => c !== 'stt' && !IMAGE_CAPS.includes(c))} value={st.caps} onChange={st.setCaps} render={capabilityLabel} />
+            <ChipSelect label="Capabilities" options={CAPABILITIES.filter((c) => c !== 'stt' && !c.startsWith('image-'))} value={st.caps} onChange={st.setCaps} render={capabilityLabel} />
           </Field>
           {st.caps.includes('ocr') && (
             <Field label="Fixed OCR prompt (optional)">
@@ -539,8 +556,23 @@ function CustomModelFields({ st, allowed }: { st: ReturnType<typeof useCustomMod
         <ImageModelFields st={st} />
       ) : (
         <>
-          <Field label="Model file URL" hint="https://huggingface.co/… pointing to a ggml .bin or .gguf file (pin a commit instead of main).">
-            <input className="mono" value={st.url} spellCheck={false} onChange={(e) => st.setUrl(e.target.value)} placeholder="https://huggingface.co/ggerganov/whisper.cpp/resolve/<commit>/ggml-base.bin" />
+          {st.driver === 'rembg' && (
+            <Field label="Model type" hint="rembg prepares the image depending on it.">
+              <select value={st.rembgModel} onChange={(e) => st.setRembgModel(e.target.value)}>
+                {REMBG_MODELS.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label="Model file URL" hint={`https://huggingface.co/… pointing to ${st.driver === 'rembg' ? 'an .onnx' : 'a ggml .bin or .gguf'} file (pin a commit instead of main).`}>
+            <input
+              className="mono"
+              value={st.url}
+              spellCheck={false}
+              onChange={(e) => st.setUrl(e.target.value)}
+              placeholder={st.driver === 'rembg' ? 'https://huggingface.co/<user>/<repo>/resolve/<commit>/onnx/model.onnx' : 'https://huggingface.co/ggerganov/whisper.cpp/resolve/<commit>/ggml-base.bin'}
+            />
           </Field>
           <Field label="SHA-256" hint="Mandatory; the node verifies the download.">
             <input className="mono" value={st.sha} spellCheck={false} onChange={(e) => st.setSha(e.target.value)} placeholder="64 hex characters" />

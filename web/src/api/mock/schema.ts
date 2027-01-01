@@ -18,14 +18,17 @@ type Spec = {
   unlimited?: number[]
   loadTime?: boolean
   deploymentLevel?: boolean
+  /** Image drivers: the capabilities the option is for. */
+  applies?: string | string[]
 }
 
 const specs = specsJson as Record<string, Spec[]>
 
 /** request=true: the per-request schema (deployment-level options const unless adjustable), like options.RequestSchema. */
-export function optionSchema(driver: string, defaults: Record<string, unknown> = {}, limits: Limits = {}, request = false): JSONSchema {
+export function optionSchema(driver: string, defaults: Record<string, unknown> = {}, limits: Limits = {}, request = false, caps: string[] = []): JSONSchema {
   const props: Record<string, JSONSchema> = {}
   for (const s of specs[driver] ?? []) {
+    if (Array.isArray(s.applies) && !s.applies.some((c) => caps.includes(c))) continue
     const lim = limits[s.name] ?? {}
     const lo = maxOf(s.min, lim.min)
     const hi = s.type === 'duration' ? undefined : minOf(s.max, lim.max)

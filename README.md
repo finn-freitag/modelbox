@@ -13,7 +13,7 @@ your network.
   `think`, whisper `beam_size`, …), `/mcp` plugs the models into Claude Code, Claude Desktop, Cursor and
   other MCP clients as tools (chat, embed, similarity, OCR, transcribe, create and edit images).
 - **Curated catalog**: 48 verified templates — Gemma 4, Qwen 3, Llama 3.2, Mistral Small, Phi-4, Granite,
-  GLM-OCR / DeepSeek-OCR, BGE-M3 / Qwen3 / nomic embeddings, Whisper tiny → large-v3-turbo, FLUX.2 klein / Z-Image / Qwen-Image — with pinned
+  GLM-OCR / DeepSeek-OCR, BGE-M3 / Qwen3 / nomic embeddings, Whisper tiny → large-v3-turbo, FLUX.2 klein / Z-Image / Qwen-Image, upscaling and background removal — with pinned
   digests / SHA-256, licenses and resource requirements. Custom Ollama or Hugging Face models optional.
 - **Scheduler with resource limits**: nodes report their hardware; admins set RAM / VRAM / disk / CPU
   budgets; deployments go to a node that fits (GPU preferred where it helps) or are rejected with a reason.
@@ -167,12 +167,13 @@ The node dials the dashboard (works behind NAT); the dashboard must reach the no
 (only the dashboard's client certificate is accepted). See [deploy/node/README.md](deploy/node/README.md)
 for all options, hard resource ceilings and GPU group ids.
 
-**Image models** run in an extra container that is off by default (it needs 8 GB of RAM or more, or a GPU). To
-enable it, add these lines to the node's `.env` (also for the quickstart) and run `docker compose up -d` again:
+**Image models** run in two extra containers that are off by default: `images` creates, edits and enlarges images (8 GB
+of RAM or more, or a GPU), `cutout` removes backgrounds (CPU, 2 to 9 GB of RAM depending on the model). To enable both,
+add these lines to the node's `.env` (also for the quickstart) and run `docker compose up -d` again:
 
 ```sh
-COMPOSE_PROFILES=images
-MODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp
+COMPOSE_PROFILES=images,cutout
+MODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp,rembg
 ```
 
 ### 3. Set resource limits
@@ -234,7 +235,7 @@ claude mcp add --transport http modelbox https://modelbox.example.com/mcp \
 ```
 
 `/mcp` exposes `list_models` plus `chat`, `complete`, `embed`, `similarity`, `ocr`, `transcribe`,
-`generate_image` and `edit_image` with a `model` argument; `/mcp/{slug}` exposes only one model's tools. For other clients
+`generate_image`, `edit_image`, `upscale_image`, `remove_background` and `split_layers` with a `model` argument; `/mcp/{slug}` exposes only one model's tools. For other clients
 (Claude Desktop, Cursor, …):
 
 ```json
@@ -289,7 +290,8 @@ Threat model and reporting: [docs/SECURITY.md](docs/SECURITY.md).
 |---|---|---|---|
 | `ollama` | Ollama (pinned image) | chat, completion, vision, tools, embeddings, OCR | CPU, NVIDIA (CUDA), AMD (ROCm), Intel/AMD (Vulkan) |
 | `whispercpp` | whisper.cpp `whisper-server` | speech-to-text (transcription, translation to English) | CPU, NVIDIA (CUDA), Vulkan |
-| `sdcpp` | stable-diffusion.cpp `sd-server` | image generation, image editing (with mask and reference images) | NVIDIA (CUDA), AMD/Intel (Vulkan), CPU (slow); amd64 only |
+| `sdcpp` | stable-diffusion.cpp `sd-server` | image generation, image editing (with mask and reference images), upscaling, splitting into layers | NVIDIA (CUDA), AMD/Intel (Vulkan), CPU (slow); amd64 only |
+| `rembg` | rembg | background removal | CPU; amd64 only |
 
 | Template | Model | Driver | Capabilities | RAM | License |
 |---|---|---|---|---|---|
@@ -319,6 +321,10 @@ Threat model and reporting: [docs/SECURITY.md](docs/SECURITY.md).
 | `z-image-turbo` | Z-Image-Turbo | sdcpp | image generation | 8 G | Apache-2.0 |
 | `qwen-image-2512` | Qwen-Image-2512 | sdcpp | image generation | 20 G | Apache-2.0 |
 | `qwen-image-edit-2511` | Qwen-Image-Edit-2511 | sdcpp | image editing | 20 G | Apache-2.0 |
+| `qwen-image-layered` | Qwen-Image-Layered | sdcpp | splitting an image into layers | 20 G | Apache-2.0 |
+| `real-esrgan-x4plus` | Real-ESRGAN x4plus | sdcpp | upscaling | 2 G | BSD-3-Clause |
+| `kandinsky-imagesr-flash` | Kandinsky ImageSR 2.0 Flash | sdcpp | upscaling | 8 G | MIT |
+| `isnet` / `birefnet-lite` / `birefnet` | IS-Net, BiRefNet | rembg | background removal | 2 / 8 / 9 G | Apache-2.0 / MIT |
 
 The catalog is generated from [templates/](templates) (`make catalog`); see
 [templates/README.md](templates/README.md) for adding models. Extra catalogs: `MODELBOX_CATALOG_URLS`.

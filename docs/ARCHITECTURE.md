@@ -18,7 +18,7 @@ internal/pki/             CA, CSR signing, cert helpers, enrollment token format
 internal/catalog/         template schema, loader, validator (shared by dashboard + catalog-gen)
 internal/dashboard/...    dashboard packages (api, auth, store, gateway, mcp, nodesrv, scheduler, audit)
 internal/node/...         agent packages (agent core, reconciler, proxy, state, config)
-internal/drivers/         driver interface + ollama/, whispercpp/, sdcpp/ implementations
+internal/drivers/         driver interface + ollama/, whispercpp/, sdcpp/, rembg/ implementations
 internal/imageapi/        format of image jobs between dashboard and node
 internal/imgproc/         image decoding, scaling, masks, compositing, AI label
 internal/fsutil/          small shared helpers (atomic file writes)
@@ -173,11 +173,12 @@ vendor: Google
 description: ...
 license: Apache-2.0
 license_url: https://...
-capabilities: [chat, vision]          # chat|completion|vision|embeddings|ocr|stt|tools|image-gen|image-edit
+capabilities: [chat, vision]          # chat|completion|vision|embeddings|ocr|stt|tools|image-gen|image-edit|image-upscale|image-cutout|image-layers
 driver: ollama
 model_ref: { name: "gemma4:e4b", digest: "sha256:..." }   # digest optional but preferred (manifest digest)
 # whispercpp: model_ref: { url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/<commit>/ggml-base.bin", sha256: "...", filename: ggml-base.bin }  sha256 REQUIRED
 # sdcpp: model_ref: { recipe: flux2-klein-4b, files: [{ role: diffusion_model, url: ..., sha256: ..., filename: ..., size: ... }, ...] }
+# rembg: like whispercpp; filename is <rembg model>.onnx, e.g. birefnet-general.onnx
 requirements: { ram: 6G, disk: 7G, vram: 0, prefers_gpu: true }
 defaults: { num_ctx: 8192, temperature: 0.7, keep_alive: 30m }      # driver option names
 limits:   { num_ctx: { max: 32768 } }                                 # bounds callers may not exceed
@@ -372,7 +373,7 @@ As built (dashboard: `internal/dashboard/...`, `cmd/modelbox-dashboard`; details
   (`POST /load` with model path) — serialize model switches with a mutex; one whisper server per node in v1 (document).
 - State persisted atomically (`state.json`), graceful shutdown, structured slog logging, `/healthz` on a local-only port.
 
-As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispercpp,sdcpp}`):
+As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispercpp,sdcpp,rembg}`):
 - **Inference call contract (dashboard → node)**: `POST https://<advertise_url host:port>/d/{driver}/{upstream path}` over
   HTTP/2 with mTLS (`pki.NodeClientTLS(ca, dashboardClientCert, nodeID, revocationCheck)`, `ForceAttemptHTTP2`). Header
   **`X-Modelbox-Deployment: <deployment id>`** is mandatory on every request (exactly one, `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`);
@@ -412,7 +413,7 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
 - Dashboard limits vs Ollama env: `OLLAMA_MAX_LOADED_MODELS`/`OLLAMA_NUM_PARALLEL` come from the node `.env` (container
   restart needed); the compose file reports the same values as node ceilings so admins cannot set higher effective limits.
 
-### 9.1 Image models (`internal/drivers/sdcpp`, `gateway/images.go`, `gateway/jobs.go`)
+### 9.1 Image models (`internal/drivers/{sdcpp,rembg}`, `gateway/images.go`, `gateway/jobs.go`)
 
 - Backend: `sd-server` of stable-diffusion.cpp. A model is a **recipe** (built into sd-server) and a set of files with
   roles (diffusion model, text encoder, VAE, ...). Files are downloaded like whisper models (`drivers/filestore`:
@@ -430,6 +431,15 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
   label. At most two requests do so at the same time, because decoded images are large.
 - `Prefer: respond-async` turns a request into a job in memory (`gateway.Jobs`). It takes over the concurrency slot of
   its request and is bounded by 30 minutes instead of the queue and inference timeouts.
+- **Upscaling** only exists in sd-server's script engine. The driver has fixed scripts (`drivers/sdcpp/scripts`) and
+  fills in nothing but file paths of the deployment and validated numbers; requests can never contain a script. The recipe
+  names `upscale-esrgan` and `upscale-kandinsky-flash` are modelbox's own.
+- **Layers**: the recipe `qwen-image-layered` returns the whole picture and then the layers; the driver drops the former.
+- **rembg** has its own API as well, which could fetch URLs and run other models than the deployed one. Only the driver
+  talks to it. The agent puts the model where rembg looks first (`U2NET_HOME`), so its container needs no internet. Its
+  compose entry turns off onnxruntime's memory arena, without which BiRefNet keeps several GB and grows with each picture.
+- Capabilities of `sdcpp` models depend on the recipe (`catalog.capsFor`), and option schemas only list what the
+  capabilities of a model use (`catalog.TrimSchema`).
 
 ## 10. Deployment (docker compose)
 
@@ -442,7 +452,8 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
   pinned by tag and digest.
 - `deploy/node/docker-compose.yml`: `node` (image `ghcr.io/finn-freitag/modelbox-node`), `ollama` (pinned `ollama/ollama:<tag>`,
   `OLLAMA_NO_CLOUD=1`, volume for models, `mem_limit`), `whisper` (pinned ghcr.io/ggml-org/whisper.cpp tag by commit),
-  and with the profile `images` `sdcpp` (stable-diffusion.cpp, Vulkan build, also used on CPUs; amd64 only). Port 7444 only.
+  and with the profile `images` `sdcpp` (stable-diffusion.cpp, Vulkan build, also used on CPUs; amd64 only), with the profile
+  `cutout` `rembg` (CPU, amd64 only). Port 7444 only.
   Overlays: `docker-compose.nvidia.yml` (deploy.resources.reservations.devices nvidia + cuda image tags), `docker-compose.amd.yml`
   (/dev/kfd,/dev/dri + rocm tags), `docker-compose.intel.yml` (/dev/dri, vulkan tags).
 - Root `docker-compose.yml` = all-in-one quickstart (dashboard + postgres + one local node + ollama + whisper) for single-host setups.

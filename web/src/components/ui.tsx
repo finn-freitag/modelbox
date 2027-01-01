@@ -338,8 +338,11 @@ const capLabel: Record<Capability, string> = {
   tools: 'Tools',
   'image-gen': 'Image generation',
   'image-edit': 'Image editing',
+  'image-upscale': 'Upscaling',
+  'image-cutout': 'Background removal',
+  'image-layers': 'Image layers',
 }
-const drvLabel: Record<Driver, string> = { ollama: 'Ollama', whispercpp: 'whisper.cpp', sdcpp: 'stable-diffusion.cpp' }
+const drvLabel: Record<Driver, string> = { ollama: 'Ollama', whispercpp: 'whisper.cpp', sdcpp: 'stable-diffusion.cpp', rembg: 'rembg' }
 export const driverLabel = (d: Driver) => drvLabel[d] ?? d
 
 export const capabilityLabel = (c: Capability) => capLabel[c] ?? c

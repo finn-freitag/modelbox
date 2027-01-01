@@ -106,6 +106,11 @@ curl -s $BASE/api/v1/models/flux2-klein-4b/images/edit -H "Authorization: Bearer
   -F image=@room.png -F mask=@mask.png -F keep_unmasked=true -F prompt='a blue vase' -F 'options={"seed":7}'
 curl -s $BASE/api/v1/jobs/$JOB -H "Authorization: Bearer $KEY"              # status, progress, result
 curl -s -X DELETE $BASE/api/v1/jobs/$JOB -H "Authorization: Bearer $KEY"    # cancel, or delete the result
+
+# Enlarge, cut out, split into layers (native API only)
+curl -s $BASE/api/v1/models/real-esrgan-x4plus/images/upscale -H "Authorization: Bearer $KEY" -F image=@photo.jpg -F 'options={"scale":2}'
+curl -s $BASE/api/v1/models/isnet/images/cutout -H "Authorization: Bearer $KEY" -F image=@photo.jpg
+curl -s $BASE/api/v1/models/qwen-image-layered/images/layers -H "Authorization: Bearer $KEY" -H 'Prefer: respond-async' -F image=@poster.png
 ```
 
 - **Masks.** Native API and MCP: white = redraw, black = keep. `/v1/images/edits`: transparent = redraw, as OpenAI
@@ -116,8 +121,13 @@ curl -s -X DELETE $BASE/api/v1/jobs/$JOB -H "Authorization: Bearer $KEY"    # ca
 - **Size.** Rounded to multiples of 16. An edit keeps the size of its first image unless `width`/`height` (`size`)
   are set. `max_megapixels` of the deployment limits both: larger inputs are scaled down, larger requested sizes
   are an error. It is a deployment-level option, because big images need much more memory.
-- **Input** PNG, JPEG or WebP up to 16 megapixels and `max_binary_input_bytes`. EXIF orientation is not applied (the
-  web UI does it before uploading).
+- **Input** PNG, JPEG or WebP up to 16 megapixels and `max_binary_input_bytes`. Photos that the
+  camera stored sideways (EXIF orientation) are turned upright first.
+- **Upscaling.** `scale` is the factor; the result must fit into `max_megapixels`. Real-ESRGAN stays close to the
+  original; Kandinsky draws new detail, more of it with a higher `creativity`. Transparent images stay transparent (PNG).
+- **Cut-outs** are PNGs with transparency in the size of the input. With `mask_only` the result is the mask (white =
+  object): pass it as `mask` to an edit to change the object. The model finds the main subject by itself.
+- **Layers** come as transparent PNGs of the same size, the background first; stacked they give the whole image.
 - **Time.** On a CPU an image takes minutes, and a node works on one image request at a time. A normal request fails
   after `MODELBOX_INFERENCE_TIMEOUT`; a background job may take 30 minutes including the time in the queue. Closing
   the connection or deleting the job stops the work on the node.
@@ -125,7 +135,8 @@ curl -s -X DELETE $BASE/api/v1/jobs/$JOB -H "Authorization: Bearer $KEY"    # ca
   until they end, and are kept in memory: results for 10 minutes and at most 128 MB in total, oldest first out. A
   restart of the dashboard loses them.
 - **Labelling.** PNG and JPEG results carry XMP metadata (IPTC `DigitalSourceType`) that says they were made or
-  changed by AI. The prompt is not stored in the image. WebP results are not labelled.
+  changed by AI. The prompt is not stored in the image. WebP results and cut-outs are not labelled: a
+  cut-out only removes parts of the image.
 
 ## Options
 
@@ -186,7 +197,7 @@ PDF input is not supported in v1 (render pages to PNG/JPEG first).
 ## MCP
 
 `/mcp/{slug}` exposes one model's tools (`chat`, `complete`, `embed`, `similarity`, `ocr`, `transcribe`,
-`generate_image`, `edit_image` according to its capabilities); `/mcp` exposes the same tools with a `model` argument plus `list_models`. Stateless Streamable
+`generate_image`, `edit_image`, `upscale_image`, `remove_background`, `split_layers` according to its capabilities); `/mcp` exposes the same tools with a `model` argument plus `list_models`. Stateless Streamable
 HTTP served by the official Go SDK (protocol 2026-07-28 and older versions). Each tool's `options` property carries
 the adjustable options. Binary inputs are base64 (cap: setting `max_binary_input_bytes`, default 10 MiB); `url`
 inputs exist only when an admin enables `allow_url_fetch` (https, public addresses only). Foreign `Origin` → 403.

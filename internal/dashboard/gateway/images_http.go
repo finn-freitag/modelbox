@@ -23,7 +23,7 @@ type imageResult struct {
 	Images  []imageView `json:"images"`
 	Width   int         `json:"width"`
 	Height  int         `json:"height"`
-	Seed    int64       `json:"seed"`
+	Seed    *int64      `json:"seed,omitempty"`
 	Timings struct {
 		TotalMS int64 `json:"total_ms"`
 	} `json:"timings"`
@@ -35,7 +35,10 @@ type imageView struct {
 }
 
 func newImageResult(o *ImageOutput) imageResult {
-	res := imageResult{Width: o.Width, Height: o.Height, Seed: o.Seed}
+	res := imageResult{Width: o.Width, Height: o.Height}
+	if o.Seed >= 0 {
+		res.Seed = &o.Seed
+	}
 	res.Timings.TotalMS = o.Elapsed.Milliseconds()
 	for _, b := range o.Images {
 		res.Images = append(res.Images, imageView{B64JSON: b, MediaType: "image/" + o.Format})
@@ -75,6 +78,63 @@ func (g *Gateway) NativeImageEdit(w http.ResponseWriter, r *http.Request, p *aut
 		return
 	}
 	g.nativeImages(w, r, p, m, start, in)
+}
+
+// NativeImageTool serves the operations that change one picture (multipart or
+// JSON): POST /api/v1/models/{slug}/images/{upscale,cutout,layers}.
+func (g *Gateway) NativeImageTool(op string) func(w http.ResponseWriter, r *http.Request, p *authz.Principal, keyLimit *int) {
+	return func(w http.ResponseWriter, r *http.Request, p *authz.Principal, keyLimit *int) {
+		start := time.Now()
+		m, ok := g.nativeStart(w, r, p, keyLimit)
+		if !ok {
+			return
+		}
+		in, err := g.readNativeTool(w, r)
+		if err != nil {
+			httpx.WriteError(w, r, g.Log, err)
+			return
+		}
+		in.Op = op
+		g.nativeImages(w, r, p, m, start, in)
+	}
+}
+
+func (g *Gateway) readNativeTool(w http.ResponseWriter, r *http.Request) (in ImageInput, err error) {
+	max := g.Core.Settings().MaxBinaryInputBytes
+	if isMultipart(r) {
+		r.Body = http.MaxBytesReader(w, r.Body, g.Cfg.MaxUploadBytes)
+		if err := r.ParseMultipartForm(8 << 20); err != nil {
+			return in, multipartErr(err)
+		}
+		defer r.MultipartForm.RemoveAll()
+		if in.Images, err = formImages(r, max, "image"); err != nil {
+			return in, err
+		}
+		in.Prompt = r.FormValue("prompt")
+		if o := r.FormValue("options"); o != "" {
+			if err := json.Unmarshal([]byte(o), &in.Options); err != nil {
+				return in, apierr.New(apierr.Validation, "options must be a JSON object")
+			}
+		}
+		return in, nil
+	}
+	var req struct {
+		Image   string         `json:"image"`
+		Prompt  string         `json:"prompt"`
+		Options options.Values `json:"options"`
+	}
+	if err := httpx.DecodeJSON(w, r, g.Cfg.MaxInferenceBodyBytes, &req, true); err != nil {
+		return in, err
+	}
+	if req.Image != "" {
+		b, err := ImageBytes(req.Image, max)
+		if err != nil {
+			return in, err
+		}
+		in.Images = [][]byte{b}
+	}
+	in.Prompt, in.Options = req.Prompt, req.Options
+	return in, nil
 }
 
 func isMultipart(r *http.Request) bool {

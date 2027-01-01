@@ -50,7 +50,29 @@ var SDCPPRoles = map[string]string{
 	"vae":                        "vae",
 	"tae":                        "vae",
 	"tokenizer":                  "tokenizers",
+	"upscaler":                   "upscale_models",
 }
+
+// Recipes of driver sdcpp that modelbox implements itself with a script (see
+// internal/drivers/sdcpp); the others are recipes of stable-diffusion.cpp.
+const (
+	RecipeUpscaleESRGAN    = "upscale-esrgan"
+	RecipeUpscaleKandinsky = "upscale-kandinsky-flash"
+	// RecipeLayers is stable-diffusion.cpp's recipe of Qwen-Image-Layered.
+	RecipeLayers = "qwen-image-layered"
+)
+
+// recipeCaps are the capabilities of sdcpp recipes that do something else
+// than generating and editing pictures.
+var recipeCaps = map[string][]Capability{
+	RecipeUpscaleESRGAN:    {CapImageUpscale},
+	RecipeUpscaleKandinsky: {CapImageUpscale},
+	RecipeLayers:           {CapImageLayers},
+}
+
+// RembgModels are the models of rembg that modelbox supports: rembg looks for
+// <name>.onnx before it would download anything.
+var RembgModels = []string{"birefnet-general", "birefnet-general-lite", "birefnet-portrait", "isnet-general-use", "silueta", "u2net", "u2netp"}
 
 // maxModelFiles bounds the parts of a multi-file model.
 const maxModelFiles = 8
@@ -189,6 +211,15 @@ func ValidateRecipe(s string) error {
 	return nil
 }
 
+// ValidateRembgFilename checks the file name of a background removal model,
+// which tells rembg how to use it.
+func ValidateRembgFilename(name string) error {
+	if base, ok := strings.CutSuffix(name, ".onnx"); !ok || !slices.Contains(RembgModels, base) {
+		return fmt.Errorf("file name %q must be <model>.onnx with one of %s", name, strings.Join(RembgModels, ", "))
+	}
+	return nil
+}
+
 // validateFileSet checks the recipe and files of an sdcpp model.
 func validateFileSet(p *problems, ref ModelRef) {
 	if err := ValidateRecipe(ref.Recipe); err != nil {
@@ -206,17 +237,17 @@ func validateFileSet(p *problems, ref ModelRef) {
 			p.addf("model_ref.files[%d]: duplicate role %q", i, f.Role)
 		}
 		roles[f.Role] = true
-		main = main || f.Role == "model" || f.Role == "diffusion_model"
+		main = main || f.Role == "model" || f.Role == "diffusion_model" || f.Role == "upscaler"
 	}
 	if !main {
-		p.addf("model_ref.files: a file with role diffusion_model or model is required")
+		p.addf("model_ref.files: a file with role diffusion_model, model or upscaler is required")
 	}
 }
 
 // ValidateModelRef checks ref for driver. Ollama: valid name, optional
 // "sha256:<hex>" digest, no file fields. whispercpp: allowlisted https URL,
-// mandatory sha256, valid filename, no ollama fields. sdcpp: a recipe and its
-// files. Use it for custom models as well.
+// mandatory sha256, valid filename, no ollama fields; rembg likewise. sdcpp: a
+// recipe and its files. Use it for custom models as well.
 func ValidateModelRef(driver string, ref ModelRef) error {
 	var p problems
 	if driver != DriverSDCPP && (ref.Recipe != "" || len(ref.Files) > 0) {
@@ -238,18 +269,22 @@ func ValidateModelRef(driver string, ref ModelRef) error {
 		if ref.URL != "" || ref.SHA256 != "" || ref.Filename != "" {
 			p.addf("model_ref: url/sha256/filename are not used by driver ollama")
 		}
-	case DriverWhisperCPP:
+	case DriverWhisperCPP, DriverRembg:
 		if err := ValidateDownloadURL(ref.URL); err != nil {
 			p.addf("model_ref.url: %v", err)
 		}
 		if !sha256Re.MatchString(ref.SHA256) {
 			p.addf("model_ref.sha256: required, 64 lowercase hex characters")
 		}
-		if err := ValidateFilename(ref.Filename); err != nil {
+		check := ValidateFilename
+		if driver == DriverRembg {
+			check = ValidateRembgFilename
+		}
+		if err := check(ref.Filename); err != nil {
 			p.addf("model_ref.filename: %v", err)
 		}
 		if ref.Name != "" || ref.Digest != "" {
-			p.addf("model_ref: name/digest are not used by driver whispercpp")
+			p.addf("model_ref: name/digest are not used by driver %s", driver)
 		}
 	default:
 		p.addf("unknown driver %q", driver)
@@ -264,7 +299,19 @@ func ValidateModelRef(driver string, ref ModelRef) error {
 var driverCaps = map[string][]Capability{
 	DriverOllama:     {CapChat, CapCompletion, CapVision, CapEmbeddings, CapOCR, CapTools},
 	DriverWhisperCPP: {CapSTT},
-	DriverSDCPP:      {CapImageGen, CapImageEdit},
+	DriverSDCPP:      {CapImageGen, CapImageEdit, CapImageUpscale, CapImageLayers},
+	DriverRembg:      {CapImageCutout},
+}
+
+// capsFor lists the capabilities a model of driver can have.
+func capsFor(driver string, ref ModelRef) []Capability {
+	if driver == DriverSDCPP {
+		if c, ok := recipeCaps[ref.Recipe]; ok {
+			return c
+		}
+		return []Capability{CapImageGen, CapImageEdit}
+	}
+	return driverCaps[driver]
 }
 
 // Validate checks every field of t and canonicalizes t.Defaults (option
@@ -285,7 +332,8 @@ func (t *Template) Validate() error {
 		}
 	}
 
-	allowedCaps, knownDriver := driverCaps[t.Driver]
+	_, knownDriver := driverCaps[t.Driver]
+	allowedCaps := capsFor(t.Driver, t.ModelRef)
 	if !knownDriver {
 		p.addf("driver %q must be one of %s", t.Driver, strings.Join(slices.Sorted(maps.Keys(driverCaps)), ", "))
 	}
@@ -300,7 +348,11 @@ func (t *Template) Validate() error {
 		case seen[c]:
 			p.addf("duplicate capability %q", c)
 		case knownDriver && !slices.Contains(allowedCaps, c):
-			p.addf("capability %q not supported by driver %s", c, t.Driver)
+			if t.ModelRef.Recipe != "" && slices.Contains(driverCaps[t.Driver], c) {
+				p.addf("capability %q not supported by recipe %s", c, t.ModelRef.Recipe)
+			} else {
+				p.addf("capability %q not supported by driver %s", c, t.Driver)
+			}
 		}
 		seen[c] = true
 	}
@@ -384,8 +436,8 @@ func (t *Template) Validate() error {
 	case t.SystemPrompt == "":
 	case t.Driver == DriverWhisperCPP:
 		p.addf("system_prompt is not supported by driver whispercpp (use defaults.prompt)")
-	case t.Driver == DriverSDCPP:
-		p.addf("system_prompt is not supported by driver sdcpp")
+	case t.Driver == DriverSDCPP || t.Driver == DriverRembg:
+		p.addf("system_prompt is not supported by driver %s", t.Driver)
 	}
 
 	if len(p) > 0 {

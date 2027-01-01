@@ -17,7 +17,7 @@ COPY cmd/modelbox-node/ cmd/modelbox-node/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOFLAGS=-p=2 \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/modelbox-node ./cmd/modelbox-node
 # Directories that named volumes are initialised from (ownership carries over).
-RUN mkdir -p /out/data /out/models/whisper /out/models/sdcpp /out/etc/modelbox
+RUN mkdir -p /out/data /out/models/whisper /out/models/sdcpp /out/models/rembg /out/etc/modelbox
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/modelbox-node /modelbox-node

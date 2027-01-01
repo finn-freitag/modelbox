@@ -1,0 +1,13 @@
+# Upscaling with an ESRGAN model. The model has a fixed factor; others are
+# reached by resizing its result.
+# The driver puts a var block with upscaler_path, scale, format
+# and quality in front.
+
+fn main(image) {
+    input = image::decode(image)
+    shape = tensor::shape(image::to_f32(input))
+    enlarged = image::to_f32(upscale(load_upscaler(upscaler_path), input))
+    size = [shape[0] * scale, shape[1] * scale]
+    pixels = tensor::clamp(tensor::interpolate(enlarged, size, mode = "bicubic", antialias = true), 0, 1)
+    return image::encode(image::to_u8(pixels), format = format, quality = quality, metadata = "")
+}

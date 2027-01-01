@@ -146,7 +146,9 @@ func newAgent(t *testing.T, e *env, token string) *agent {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"message":{"role":"assistant","content":"Hello"},"done":true,"done_reason":"stop","prompt_eval_count":5,"eval_count":2}`))
 	})
-	mux.HandleFunc("POST /d/sdcpp/v1/images", func(w http.ResponseWriter, r *http.Request) { a.images(w, r) })
+	for _, d := range []string{"sdcpp", "rembg"} {
+		mux.HandleFunc("POST /d/"+d+"/v1/images", func(w http.ResponseWriter, r *http.Request) { a.images(w, r) })
+	}
 	tlsCfg := pki.NodeInferenceServerTLS(caCert, pki.NewCertStore(a.creds.TLSCertificate()))
 	a.infer = &http.Server{Handler: mux, TLSConfig: tlsCfg}
 	go a.infer.Serve(tls.NewListener(lis, tlsCfg))
@@ -165,8 +167,9 @@ func (a *agent) connect(actual ...*modelboxv1.DeploymentStatus) *modelboxv1.Welc
 	a.stream = stream
 	err = stream.Send(&modelboxv1.AgentMessage{Msg: &modelboxv1.AgentMessage_Hello{Hello: &modelboxv1.Hello{
 		AgentVersion: "test", NodeId: a.nodeID, AdvertiseUrl: "https://" + a.addr, Hostname: "fake-node",
-		Hardware:    &modelboxv1.Hardware{CpuCores: 8, RamBytes: 32 << 30, DiskFreeBytes: 200 << 30, DiskTotalBytes: 500 << 30},
-		Drivers:     []*modelboxv1.DriverInfo{{Name: "ollama", Version: "0.40.21", Healthy: true}, {Name: "whispercpp", Healthy: true}, {Name: "sdcpp", Healthy: true}},
+		Hardware: &modelboxv1.Hardware{CpuCores: 8, RamBytes: 32 << 30, DiskFreeBytes: 200 << 30, DiskTotalBytes: 500 << 30},
+		Drivers: []*modelboxv1.DriverInfo{{Name: "ollama", Version: "0.40.21", Healthy: true}, {Name: "whispercpp", Healthy: true}, {Name: "sdcpp", Healthy: true},
+			{Name: "rembg", Healthy: true}},
 		Deployments: actual}}})
 	if err != nil {
 		a.t.Fatal(err)

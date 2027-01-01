@@ -33,7 +33,7 @@ type modelUse struct {
 // oneModel reports whether a driver's backend holds a single model, which it
 // replaces when another one is needed, and processes one request at a time.
 func oneModel(driver string) bool {
-	return driver == catalog.DriverWhisperCPP || driver == catalog.DriverSDCPP
+	return driver == catalog.DriverWhisperCPP || driver == catalog.DriverSDCPP || driver == catalog.DriverRembg
 }
 
 func loadedKey(driver, model string) string {

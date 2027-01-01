@@ -6,10 +6,10 @@ import type { JSONSchema, Limits } from '../lib/schemaForm'
 export type Role = 'user' | 'installer' | 'admin'
 export const ROLES: Role[] = ['user', 'installer', 'admin']
 
-export type Capability = 'chat' | 'completion' | 'vision' | 'embeddings' | 'ocr' | 'stt' | 'tools' | 'image-gen' | 'image-edit'
-export const CAPABILITIES: Capability[] = ['chat', 'completion', 'vision', 'tools', 'embeddings', 'ocr', 'stt', 'image-gen', 'image-edit']
+export type Capability = 'chat' | 'completion' | 'vision' | 'embeddings' | 'ocr' | 'stt' | 'tools' | 'image-gen' | 'image-edit' | 'image-upscale' | 'image-cutout' | 'image-layers'
+export const CAPABILITIES: Capability[] = ['chat', 'completion', 'vision', 'tools', 'embeddings', 'ocr', 'stt', 'image-gen', 'image-edit', 'image-upscale', 'image-cutout', 'image-layers']
 
-export type Driver = 'ollama' | 'whispercpp' | 'sdcpp'
+export type Driver = 'ollama' | 'whispercpp' | 'sdcpp' | 'rembg'
 
 export type ErrorCode =
   | 'unauthorized'
@@ -147,11 +147,13 @@ export interface ModelFile {
   size?: number
 }
 
+export type ImageOperation = 'generate' | 'edit' | 'upscale' | 'cutout' | 'layers'
+
 /** A background image job (Prefer: respond-async). */
 export interface ImageJob {
   id: string
   model: string
-  operation: 'generate' | 'edit'
+  operation: ImageOperation
   status: 'queued' | 'running' | 'done' | 'failed' | 'canceled'
   progress?: { stage?: string; completed?: number; total?: number; image?: number; elapsed_ms?: number }
   error?: { code: string; message: string }
@@ -162,7 +164,8 @@ export interface ImageResult {
   images: { b64_json: string; media_type: string }[]
   width: number
   height: number
-  seed: number
+  /** Missing when nothing is random (cut-outs). */
+  seed?: number
   timings: { total_ms: number }
 }
 

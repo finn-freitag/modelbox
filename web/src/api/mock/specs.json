@@ -454,14 +454,22 @@
    "description": "Image width in pixels, rounded to a multiple of 16. Edits use the size of the input image when unset.",
    "type": "integer",
    "min": 64,
-   "max": 8192
+   "max": 8192,
+   "applies": [
+    "image-generate",
+    "image-edit"
+   ]
   },
   {
    "name": "height",
    "description": "Image height in pixels, rounded to a multiple of 16. Edits use the size of the input image when unset.",
    "type": "integer",
    "min": 64,
-   "max": 8192
+   "max": 8192,
+   "applies": [
+    "image-generate",
+    "image-edit"
+   ]
   },
   {
    "name": "n",
@@ -469,41 +477,71 @@
    "type": "integer",
    "min": 1,
    "max": 8,
-   "default": 1
+   "default": 1,
+   "applies": [
+    "image-generate",
+    "image-edit"
+   ]
   },
   {
    "name": "steps",
    "description": "Sampling steps. Time grows linearly with them; distilled (turbo) models need 4 to 9.",
    "type": "integer",
    "min": 1,
-   "max": 150
+   "max": 150,
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers"
+   ]
   },
   {
    "name": "cfg_scale",
    "description": "How strictly the image follows the prompt. 1 turns guidance off, as distilled models expect; higher values double the time.",
    "type": "number",
    "min": 0,
-   "max": 30
+   "max": 30,
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers"
+   ]
   },
   {
    "name": "distilled_guidance",
    "description": "Guidance value of models that were trained with one (FLUX dev family).",
    "type": "number",
    "min": 0,
-   "max": 100
+   "max": 100,
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers"
+   ]
   },
   {
    "name": "negative_prompt",
    "description": "What should not be in the image. Only works with cfg_scale above 1.",
    "type": "string",
-   "maxLen": 8192
+   "maxLen": 8192,
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers"
+   ]
   },
   {
    "name": "seed",
    "description": "Random seed; a fixed seed makes the image reproducible. Unset or -1 = random (the response tells which).",
    "type": "integer",
    "min": -1,
-   "max": 4294967295
+   "max": 4294967295,
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers",
+    "image-upscale"
+   ]
   },
   {
    "name": "strength",
@@ -511,7 +549,10 @@
    "type": "number",
    "min": 0,
    "max": 1,
-   "default": 1
+   "default": 1,
+   "applies": [
+    "image-edit"
+   ]
   },
   {
    "name": "sampler",
@@ -539,6 +580,11 @@
     "dpm++2m_sde",
     "dpm++2m_sde_bt",
     "lms"
+   ],
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers"
    ]
   },
   {
@@ -562,6 +608,11 @@
     "flux2",
     "flux",
     "beta"
+   ],
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers"
    ]
   },
   {
@@ -569,7 +620,12 @@
    "description": "Shift of the noise schedule of flow models; higher values favour composition over detail.",
    "type": "number",
    "min": 0,
-   "max": 100
+   "max": 100,
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers"
+   ]
   },
   {
    "name": "output_format",
@@ -580,6 +636,11 @@
     "png",
     "jpeg",
     "webp"
+   ],
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-upscale"
    ]
   },
   {
@@ -587,23 +648,104 @@
    "description": "Quality of JPEG and WebP output (100 = best).",
    "type": "integer",
    "min": 0,
-   "max": 100
+   "max": 100,
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-upscale"
+   ]
+  },
+  {
+   "name": "scale",
+   "description": "Enlargement factor for width and height: 2 or 4; 1 keeps the size and only adds detail, which not every model can do.",
+   "type": "integer",
+   "min": 1,
+   "max": 4,
+   "default": 2,
+   "applies": [
+    "image-upscale"
+   ]
+  },
+  {
+   "name": "creativity",
+   "description": "How much detail the model may invent. Low values stay close to the original and keep text readable. Ignored by models without this setting.",
+   "type": "integer",
+   "min": 0,
+   "max": 8,
+   "default": 2,
+   "applies": [
+    "image-upscale"
+   ]
+  },
+  {
+   "name": "layers",
+   "description": "Number of layers to split the image into. Time and memory grow with it.",
+   "type": "integer",
+   "min": 1,
+   "max": 10,
+   "default": 3,
+   "applies": [
+    "image-layers"
+   ]
   },
   {
    "name": "max_megapixels",
-   "description": "Largest image as a multiple of 1024 x 1024 pixels. Time and memory grow with it.",
+   "description": "Largest result as a multiple of 1024 x 1024 pixels. Time and memory grow with it.",
    "type": "number",
    "min": 0.05,
    "max": 32,
    "default": 4,
-   "deploymentLevel": true
+   "deploymentLevel": true,
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers",
+    "image-upscale"
+   ]
   },
   {
    "name": "vae_tiling",
    "description": "Convert between pixels and the model's latent space in tiles: much less memory for large images, slightly slower.",
    "type": "boolean",
    "default": false,
-   "deploymentLevel": true
+   "deploymentLevel": true,
+   "applies": [
+    "image-generate",
+    "image-edit",
+    "image-layers"
+   ]
+  }
+ ],
+ "rembg": [
+  {
+   "name": "mask_only",
+   "description": "Return the mask (white = foreground) instead of the picture with a transparent background.",
+   "type": "boolean",
+   "default": false,
+   "applies": [
+    "image-cutout"
+   ]
+  },
+  {
+   "name": "clean_edges",
+   "description": "Remove the color of the old background from half-transparent edges such as hair. Takes a little longer.",
+   "type": "boolean",
+   "default": false,
+   "applies": [
+    "image-cutout"
+   ]
+  },
+  {
+   "name": "max_megapixels",
+   "description": "Largest image as a multiple of 1024 x 1024 pixels.",
+   "type": "number",
+   "min": 0.05,
+   "max": 16,
+   "default": 16,
+   "deploymentLevel": true,
+   "applies": [
+    "image-cutout"
+   ]
   }
  ]
 }

@@ -37,6 +37,8 @@ type fakeSD struct {
 	body     map[string]any
 	calls    []string
 	canceled chan struct{}
+	// extraRecipe is appended to the list of recipes.
+	extraRecipe string
 }
 
 func (f *fakeSD) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -62,13 +64,13 @@ func (f *fakeSD) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "/sdcpp/v1/recipes":
 		io.WriteString(w, `{"recipes":[
 			{"id":"ref","slots":[{"id":"diffusion_model","required":true},{"id":"llm","required":true},{"id":"vae","required":false}],"effective_features":{"ref_images":true}},
-			{"id":"img2img","slots":[{"id":"diffusion_model","required":true},{"id":"llm","required":true}],"effective_features":{"ref_images":false}}]}`)
+			{"id":"img2img","slots":[{"id":"diffusion_model","required":true},{"id":"llm","required":true}],"effective_features":{"ref_images":false}}`+f.extraRecipe+`]}`)
 	case p == "/sdcpp/v1/models/status":
 		io.WriteString(w, `{"state":"empty"}`)
 	case p == "/sdcpp/v1/models/refresh":
 		f.stale = false
 		io.WriteString(w, `{"errors":[]}`)
-	case p == "/sdcpp/v1/img_gen":
+	case p == "/sdcpp/v1/img_gen", p == "/sdcpp/v1/dgl/jobs":
 		if f.stale {
 			http.Error(w, `{"code":"invalid_model_config","error":"unknown model"}`, http.StatusBadRequest)
 			return
@@ -185,7 +187,9 @@ func serve(t *testing.T, d *Driver, dp *drivers.Deployment, ctx context.Context,
 		return rec.Code, nil, rec.Body.String()
 	}
 	var out []imageapi.Event
-	for sc := bufio.NewScanner(rec.Body); sc.Scan(); {
+	sc := bufio.NewScanner(rec.Body)
+	sc.Buffer(nil, 16<<20)
+	for sc.Scan() {
 		var ev imageapi.Event
 		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
 			t.Fatal(err)

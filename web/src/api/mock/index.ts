@@ -4,7 +4,9 @@
 // anything else = user.
 import { ApiError } from '../client'
 import type { Method } from '../client'
-import type { ImageJob,
+import type {
+  ImageJob,
+  ImageOperation,
   ApiKey,
   ApiKeyCreate,
   ApiKeyUpdate,
@@ -291,12 +293,12 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
     const u = need('user')
     const d = bySlug(decodeURIComponent(r[1]))
     if (!canUse(u, d)) fail(404, 'not_found', 'model not found')
-    return ok<ModelDetail>({ ...modelInfo(d), options_schema: optionSchema(d.driver, modelInfo(d).defaults, d.limits, true) })
+    return ok<ModelDetail>({ ...modelInfo(d), options_schema: optionSchema(d.driver, modelInfo(d).defaults, d.limits, true, d.capabilities) })
   }
   if ((r = m(/^\/models\/([^/]+)\/schema$/)) && method === 'GET') {
     need('user')
     const d = bySlug(decodeURIComponent(r[1]))
-    return ok(optionSchema(d.driver, modelInfo(d).defaults, d.limits, true))
+    return ok(optionSchema(d.driver, modelInfo(d).defaults, d.limits, true, d.capabilities))
   }
 
   // --- catalog
@@ -315,7 +317,7 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
   if ((r = m(/^\/catalog\/([^/]+)$/)) && method === 'GET') {
     need('installer')
     const t = byId(templates, decodeURIComponent(r[1]), 'template')
-    return ok({ ...t, options_schema: optionSchema(t.driver, t.defaults ?? {}, t.limits ?? {}) })
+    return ok({ ...t, options_schema: optionSchema(t.driver, t.defaults ?? {}, t.limits ?? {}, false, t.capabilities) })
   }
 
   // --- deployments
@@ -597,7 +599,7 @@ const SAMPLE_REPLY =
 /** Mock image jobs: id → current state. */
 const imageJobs = new Map<string, () => ImageJob>()
 
-function startImageJob(slug: string, operation: 'generate' | 'edit', b: Record<string, unknown>): ImageJob {
+function startImageJob(slug: string, operation: ImageOperation, b: Record<string, unknown>): ImageJob {
   const id = `job_mock${imageJobs.size + 1}${Date.now()}`
   const o = (typeof b.options === 'string' ? JSON.parse(b.options) : (b.options ?? {})) as Record<string, number>
   const [width, height] = [o.width ?? 1024, o.height ?? 1024]
@@ -611,13 +613,19 @@ function startImageJob(slug: string, operation: 'generate' | 'edit', b: Record<s
   g.addColorStop(1, '#e58a6b')
   ctx.fillStyle = g
   ctx.fillRect(0, 0, width, height)
+  if (operation === 'cutout' || operation === 'layers') {
+    ctx.clearRect(0, 0, width, height)
+    ctx.beginPath()
+    ctx.arc(width / 2, height / 2, Math.min(width, height) / 3, 0, 2 * Math.PI)
+    ctx.fill()
+  }
   const base = { id, model: slug, operation }
   const state = (): ImageJob => {
     const s = (Date.now() - t0) / 1000
     if (s < 1) return { ...base, status: 'queued' }
     if (s < 5) return { ...base, status: 'running', progress: { stage: 'sampling', completed: Math.floor(s) - 1, total: 4, image: 1 } }
     const b64_json = c.toDataURL('image/png').split(',')[1]
-    return { ...base, status: 'done', result: { images: [{ b64_json, media_type: 'image/png' }], width, height, seed: o.seed ?? 42, timings: { total_ms: 5000 } } }
+    return { ...base, status: 'done', result: { images: Array.from({ length: operation === 'layers' ? (o.layers ?? 3) : 1 }, () => ({ b64_json, media_type: 'image/png' })), width, height, ...(operation === 'cutout' ? {} : { seed: o.seed ?? 42 }), timings: { total_ms: 5000 } } }
   }
   imageJobs.set(id, state)
   return state()
@@ -650,8 +658,8 @@ export async function mockInference(path: string, body: unknown, signal?: AbortS
     })
     return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } })
   }
-  if (path.endsWith('/images/generate') || path.endsWith('/images/edit'))
-    return Response.json(startImageJob(slug, path.endsWith('/edit') ? 'edit' : 'generate', b), { status: 202 })
+  const op = /\/images\/(generate|edit|upscale|cutout|layers)$/.exec(path)?.[1] as ImageOperation | undefined
+  if (op) return Response.json(startImageJob(slug, op, b), { status: 202 })
   if (action === 'embed') {
     const inputs = Array.isArray(b.input) ? b.input : [b.input]
     const dims = Number((b.options as Record<string, unknown> | undefined)?.dimensions ?? 1024)

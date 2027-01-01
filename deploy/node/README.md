@@ -1,7 +1,7 @@
 # modelbox node (docker compose)
 
 Runs the modelbox node agent together with Ollama (chat, vision, embeddings, OCR),
-whisper.cpp (speech-to-text) and, if enabled, stable-diffusion.cpp (image generation and editing). The node dials the dashboard; the dashboard calls the
+whisper.cpp (speech-to-text) and, if enabled, stable-diffusion.cpp (image generation and editing) and rembg (background removal). The node dials the dashboard; the dashboard calls the
 node's inference endpoint on port 7444 (mTLS, only the dashboard's certificate is accepted).
 
 ## Quick start
@@ -39,7 +39,7 @@ ceilings `MODELBOX_NODE_LIMITS_*`, Ollama settings, memory limits, GPU group ids
 
 - `docker-compose.yml`: `node`, `ollama` (`ollama/ollama:0.40.21`, `OLLAMA_NO_CLOUD=1`),
   `whisper` (`ghcr.io/ggml-org/whisper.cpp:main-<v1.9.6 commit>`) and, in the profile `images`, `sdcpp`
-  (`ghcr.io/leejet/stable-diffusion.cpp`).
+  (`ghcr.io/leejet/stable-diffusion.cpp`), in the profile `cutout`, `rembg` (`danielgatis/rembg`).
 - `docker-compose.nvidia.yml`: GPU reservation for Ollama and the CUDA whisper image (needs the NVIDIA Container Toolkit).
 - `docker-compose.amd.yml`: `ollama:0.40.21-rocm` with `/dev/kfd` and `/dev/dri`, whisper on Vulkan. Set `VIDEO_GID`/`RENDER_GID`.
 - `docker-compose.intel.yml`: Vulkan for Ollama and whisper via `/dev/dri`. Set `RENDER_GID`; iGPUs need `OLLAMA_IGPU_ENABLE=1`.
@@ -50,26 +50,32 @@ ceilings `MODELBOX_NODE_LIMITS_*`, Ollama settings, memory limits, GPU group ids
 They are off by default, because they need much memory. Add to `.env` and run `docker compose up -d` again:
 
 ```sh
-COMPOSE_PROFILES=images
-MODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp
+COMPOSE_PROFILES=images,cutout
+MODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp,rembg
 # SDCPP_MEM_LIMIT=8g    # FLUX.2 klein and Z-Image; the Qwen-Image models need 20g
+# REMBG_MEM_LIMIT=9g    # BiRefNet; 2g is enough for IS-Net
 ```
 
-- The image exists for amd64 only.
+`images` with the driver `sdcpp` creates, edits and enlarges images; `cutout` with `rembg` removes backgrounds. Each
+works without the other.
+
+- Both images exist for amd64 only.
+- rembg always runs on the CPU. Measured on a small CPU server with a 1024×1024 picture: IS-Net 1 second and 1 GB,
+  BiRefNet lite 10 seconds and 7 GB, BiRefNet 18 seconds and 8 GB. The memory is only used while it works.
 - With a GPU overlay sd-server decides by the free VRAM which parts of a model go to the GPU. Without one it runs on the
   CPU and reads the parts from disk when it needs them, which keeps the memory low. Measured with FLUX.2 klein 4B on a
   small CPU server: about one minute for 512×512, six minutes for 1024×1024.
 - Image models compete with Ollama for VRAM, and neither knows of the other. On a GPU with little VRAM give them
   different nodes, or set a short `OLLAMA_KEEP_ALIVE`. A model is unloaded 10 minutes after its last use.
-- Ollama, whisper and sdcpp containers only get the memory of their `*_MEM_LIMIT`. Keep the sum below the RAM.
+- The containers of Ollama, whisper, sdcpp and rembg only get the memory of their `*_MEM_LIMIT`. Keep the sum below the RAM.
 
 ## Security layout
 
-- Only port 7444 is published. Ollama, whisper and sdcpp publish nothing and sit on the internal `drivers` network.
+- Only port 7444 is published. Ollama, whisper, sdcpp and rembg publish nothing and sit on the internal `drivers` network.
 - Ollama additionally has an egress network so it can pull models. Only the agent can trigger pulls, because
   management endpoints are never proxied.
-- The node container is read-only, has no capabilities, sets `no-new-privileges` and runs as uid 10001. whisper and
-  sdcpp run as uid 10001 with a read-only rootfs and read-only access to the models. No Docker socket is mounted.
+- The node container is read-only, has no capabilities, sets `no-new-privileges` and runs as uid 10001. whisper,
+  sdcpp and rembg run as uid 10001 with a read-only rootfs and read-only access to the models. No Docker socket is mounted.
 - whisper-server cannot start without a model. Its container waits until the agent has downloaded the first model
   into the shared `whisper-models` volume. The agent then loads the right model per request.
 

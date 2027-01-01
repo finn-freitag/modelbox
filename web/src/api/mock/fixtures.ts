@@ -82,7 +82,8 @@ export const nodes: Node[] = [
     drivers: [
       { name: 'ollama', version: '0.13.2', healthy: true, capabilities: ['chat', 'completion', 'embeddings'] },
       { name: 'whispercpp', version: '1.8.2', healthy: true, capabilities: ['stt'] },
-      { name: 'sdcpp', version: '', healthy: true, capabilities: ['image-gen', 'image-edit'] },
+      { name: 'sdcpp', version: '', healthy: true, capabilities: ['image-gen', 'image-edit', 'image-upscale', 'image-layers'] },
+      { name: 'rembg', version: '2.0.100', healthy: true, capabilities: ['image-cutout'] },
     ],
     loaded_models: [{ driver: 'whispercpp', model: 'ggml-small.bin', size_bytes: 488 * MiB, vram_bytes: 0 }],
     deployment_count: 1,
@@ -166,6 +167,9 @@ export const deployments: Deployment[] = [
   mk('glm-ocr', 'ocr', GPU_NODE, { name: 'Document OCR' }),
   mk('whisper-small', 'whisper-small', MINI_NODE),
   mk('flux2-klein-4b', 'flux2-klein-4b', GPU_NODE),
+  mk('real-esrgan-x4plus', 'upscaler', GPU_NODE, { name: 'Upscaler' }),
+  mk('isnet', 'isnet', MINI_NODE),
+  mk('qwen-image-layered', 'layers', GPU_NODE),
   mk('gemma4-26b', 'gemma4-26b', GPU_NODE, {
     created_at: ago(240),
     created_by: ADMIN.id,

@@ -15,10 +15,12 @@ describe('image helpers', () => {
     expect(jobText({ status: 'queued' })).toMatch(/Waiting/)
     expect(jobText({ status: 'running' })).toBe('Starting…')
     expect(jobText({ status: 'running', progress: { stage: 'sampling', completed: 2, total: 4 } })).toBe('Drawing (step 2 of 4)…')
+    expect(jobText({ status: 'running', progress: { stage: 'tiling', completed: 3, total: 9 } })).toBe('Working on the image (part 3 of 9)…')
     expect(jobText({ status: 'running', progress: { stage: 'new_stage' } })).toBe('New stage…')
   })
   it('names downloads', () => {
     expect(resultName('flux', 7, 0, 'image/png')).toBe('flux-7.png')
     expect(resultName('flux', 7, 1, 'image/jpeg')).toBe('flux-7-2.jpg')
+    expect(resultName('isnet', undefined, 0, 'image/png')).toBe('isnet.png')
   })
 })

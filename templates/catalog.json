@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2027-01-01T19:14:57Z",
+  "generated_at": "2027-01-01T20:09:51Z",
   "templates": [
     {
       "id": "all-minilm-22m",
@@ -66,6 +66,57 @@
         "office",
         "multilingual",
         "embeddings"
+      ]
+    },
+    {
+      "id": "birefnet",
+      "name": "BiRefNet (background removal)",
+      "vendor": "Zheng Peng et al. (ONNX by onnx-community)",
+      "description": "Removes the background of a picture and returns a PNG with transparency, or only the mask. Keeps fine structures such as hair, fur and thin edges. Finds the main subject by itself; it cannot be told what to cut out. Takes about 20 seconds on a small CPU server, and much memory while it works.",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/ZhengPeng7/BiRefNet",
+      "capabilities": [
+        "image-cutout"
+      ],
+      "driver": "rembg",
+      "model_ref": {
+        "url": "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/534d3c82d3bb8b2f0867db6dfbc3a525b8e42f67/onnx/model.onnx",
+        "sha256": "58f621f00f5d756097615970a88a791584600dcf7c45b18a0a6267535a1ebd3c",
+        "filename": "birefnet-general.onnx"
+      },
+      "requirements": {
+        "ram_bytes": 9663676416,
+        "disk_bytes": 1073741824
+      },
+      "tags": [
+        "image",
+        "cpu-ok",
+        "recommended"
+      ]
+    },
+    {
+      "id": "birefnet-lite",
+      "name": "BiRefNet lite (background removal)",
+      "vendor": "Zheng Peng et al. (ONNX by onnx-community)",
+      "description": "Small version of BiRefNet: removes the background of a picture in about 10 seconds on a small CPU server. Good at thin structures; the full model is better at hair and busy backgrounds. Needs much memory while it works: on servers with little RAM take IS-Net.",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/ZhengPeng7/BiRefNet_lite",
+      "capabilities": [
+        "image-cutout"
+      ],
+      "driver": "rembg",
+      "model_ref": {
+        "url": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
+        "sha256": "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+        "filename": "birefnet-general-lite.onnx"
+      },
+      "requirements": {
+        "ram_bytes": 8589934592,
+        "disk_bytes": 262144000
+      },
+      "tags": [
+        "image",
+        "cpu-ok"
       ]
     },
     {
@@ -588,6 +639,78 @@
       ]
     },
     {
+      "id": "isnet",
+      "name": "IS-Net (background removal)",
+      "vendor": "Xuebin Qin et al. (ONNX by rembg)",
+      "description": "Removes the background of a picture in about a second, even on a small CPU, and needs only about 1 GB of RAM. Good for products and people on calm backgrounds; BiRefNet is clearly better at hair, fine structures and busy scenes.",
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/xuebinqin/DIS/blob/main/LICENSE.md",
+      "capabilities": [
+        "image-cutout"
+      ],
+      "driver": "rembg",
+      "model_ref": {
+        "url": "https://huggingface.co/BritishWerewolf/IS-Net/resolve/9783722d9f964c0286a411e7e8e6fede947d5a53/onnx/model.onnx",
+        "sha256": "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a",
+        "filename": "isnet-general-use.onnx"
+      },
+      "requirements": {
+        "ram_bytes": 2147483648,
+        "disk_bytes": 188743680
+      },
+      "tags": [
+        "image",
+        "small",
+        "cpu-ok",
+        "recommended"
+      ]
+    },
+    {
+      "id": "kandinsky-imagesr-flash",
+      "name": "Kandinsky ImageSR 2.0 Flash (upscaling)",
+      "vendor": "Kandinsky Lab",
+      "description": "Enlarges pictures 2 or 4 times, or only improves them at the same size, by drawing plausible new detail with a diffusion model. The option creativity decides how much it may invent: 0 to 2 keep text and faces close to the original. Time and memory grow with the size of the result; without a GPU it takes about 5 minutes per megapixel.",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash",
+      "capabilities": [
+        "image-upscale"
+      ],
+      "driver": "sdcpp",
+      "model_ref": {
+        "recipe": "upscale-kandinsky-flash",
+        "files": [
+          {
+            "role": "diffusion_model",
+            "url": "https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot/resolve/b20680de1a5f756a0fa0c4f25683c656460263e2/Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot.safetensors",
+            "sha256": "8f40eb1821cf3391f54a688fa955c701d06cd577b27ac5b191636b6bd85f38d9",
+            "filename": "Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot.safetensors",
+            "size": 2077009336
+          },
+          {
+            "role": "vae",
+            "url": "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors",
+            "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+            "filename": "flux1-ae.safetensors",
+            "size": 335304388
+          }
+        ]
+      },
+      "requirements": {
+        "ram_bytes": 8589934592,
+        "disk_bytes": 2621440000,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "creativity": 2,
+        "max_megapixels": 4,
+        "scale": 2
+      },
+      "tags": [
+        "image",
+        "gpu-recommended"
+      ]
+    },
+    {
       "id": "llama3.2-3b",
       "name": "Llama 3.2 3B Instruct",
       "vendor": "Meta",
@@ -1018,6 +1141,65 @@
         "large",
         "gpu-recommended",
         "recommended"
+      ]
+    },
+    {
+      "id": "qwen-image-layered",
+      "name": "Qwen-Image-Layered (Q4_K_M)",
+      "vendor": "Alibaba Qwen (GGUF by Unsloth)",
+      "description": "Splits a picture into transparent layers, the background first, so that single elements can be moved, exchanged or edited. Parts that were hidden are filled in. The layers are drawn anew, so they are not pixel-identical to the original; to cut out the main subject exactly, use a background removal model. Works best at about 640 x 640 pixels. Needs a large GPU.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen-Image-Layered",
+      "capabilities": [
+        "image-layers"
+      ],
+      "driver": "sdcpp",
+      "model_ref": {
+        "recipe": "qwen-image-layered",
+        "files": [
+          {
+            "role": "diffusion_model",
+            "url": "https://huggingface.co/unsloth/Qwen-Image-Layered-GGUF/resolve/4bb0a560b7a8fb190b10498992ea39af5a80ff04/qwen-image-layered-Q4_K_M.gguf",
+            "sha256": "6eedc0c9a08f91f1f39959b9ac991d643d351baf45d1248267c4fdd61645dfd0",
+            "filename": "qwen-image-layered-Q4_K_M.gguf",
+            "size": 12843358848
+          },
+          {
+            "role": "llm",
+            "url": "https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+            "sha256": "d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503",
+            "filename": "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+            "size": 4683072384
+          },
+          {
+            "role": "vae",
+            "url": "https://huggingface.co/Comfy-Org/Qwen-Image-Layered/resolve/02130716aaf54a36f84c9fcfa8a373ab06284e2b/split_files/vae/qwen_image_layered_vae.safetensors",
+            "sha256": "c5320595fc61859ccdd0282184208f7b781c983b8ce4c6bc3e7723a807d3d28d",
+            "filename": "qwen_image_layered_vae.safetensors",
+            "size": 253816616
+          }
+        ]
+      },
+      "requirements": {
+        "ram_bytes": 21474836480,
+        "disk_bytes": 19327352832,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "cfg_scale": 4,
+        "layers": 3,
+        "max_megapixels": 0.4,
+        "steps": 20
+      },
+      "limits": {
+        "steps": {
+          "max": 60
+        }
+      },
+      "tags": [
+        "image",
+        "large",
+        "gpu-recommended"
       ]
     },
     {
@@ -1482,6 +1664,50 @@
         "vision",
         "thinking",
         "gpu-recommended"
+      ]
+    },
+    {
+      "id": "real-esrgan-x4plus",
+      "name": "Real-ESRGAN x4plus (upscaling)",
+      "vendor": "Xintao Wang et al., Tencent ARC",
+      "description": "Enlarges pictures 2 or 4 times and removes blur, noise and compression artifacts. Stays close to the original and works on a CPU (about 40 seconds per megapixel of a 4x result). Surfaces can look a bit smooth; the Kandinsky upscaler draws more natural detail but needs more memory.",
+      "license": "BSD-3-Clause",
+      "license_url": "https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE",
+      "capabilities": [
+        "image-upscale"
+      ],
+      "driver": "sdcpp",
+      "model_ref": {
+        "recipe": "upscale-esrgan",
+        "files": [
+          {
+            "role": "upscaler",
+            "url": "https://huggingface.co/Comfy-Org/Real-ESRGAN/resolve/5fd49b7b278836f48af63ecd314d0f98ab336105/RealESRGAN_x4plus.safetensors",
+            "sha256": "37f9a931c215f040aa6d50f711f2cb115f713c46df1d0d6469a8bd7bfe9a60bb",
+            "filename": "RealESRGAN_x4plus.safetensors",
+            "size": 66857836
+          }
+        ]
+      },
+      "requirements": {
+        "ram_bytes": 2147483648,
+        "disk_bytes": 73400320,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "max_megapixels": 16,
+        "scale": 4
+      },
+      "limits": {
+        "scale": {
+          "min": 2
+        }
+      },
+      "tags": [
+        "image",
+        "small",
+        "cpu-ok",
+        "recommended"
       ]
     },
     {

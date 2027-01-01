@@ -283,6 +283,7 @@ func (c *Core) OptionsSchema(m Model) map[string]any {
 	if err != nil {
 		return map[string]any{"type": "object"}
 	}
+	catalog.TrimSchema(m.D.Driver, m.D.Template.Capabilities, s)
 	return s
 }
 

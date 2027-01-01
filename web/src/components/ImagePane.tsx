@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Brush, Download, Eraser, ImagePlus, Loader2, Pencil, Square, Trash2, Undo2, X } from 'lucide-react'
+import { useNavigate } from 'react-router'
+import { Brush, Download, Eraser, ImagePlus, Loader2, Square, Trash2, Undo2, X } from 'lucide-react'
 import { api, modelPost } from '../api/client'
+import { useModels } from '../api/hooks'
 import type { ImageJob, ModelDetail } from '../api/types'
 import { errorMessage } from '../lib/format'
-import { base64ToBlob, jobText, loadImage, maskBlob, MAX_REFERENCES, resultName, SIZES } from '../lib/image'
-import type { LoadedImage } from '../lib/image'
+import { giveImage } from '../lib/handoff'
+import { base64ToBlob, IMAGE_MODES, jobText, loadImage, maskBlob, MAX_REFERENCES, MODE_INFO, resultName, SIZES } from '../lib/image'
+import type { ImageMode, LoadedImage } from '../lib/image'
 import { FilePick } from './FilePick'
 import { Field, ProgressBar, Segmented, Switch } from './ui'
 
@@ -12,12 +15,11 @@ type Props = {
   model: ModelDetail
   options: Record<string, unknown>
   invalid: boolean
-  /** Edit shows the input image, mask and references; otherwise an image is made from text. */
-  edit: boolean
-  /** Image to start editing with (a result of this page). */
+  mode: ImageMode
+  /** Image to start with (a result of this page or of another model). */
   start?: { blob: Blob } | null
-  /** Called with a result the user wants to change further. */
-  onEdit?: (b: Blob) => void
+  /** Called with a result the user wants to process further with this model. */
+  onContinue: (mode: ImageMode, b: Blob) => void
 }
 
 interface Result {
@@ -25,12 +27,18 @@ interface Result {
   url: string
   blob: Blob
   name: string
-  prompt: string
+  title: string
   info: string
+  /** Object URL of the input, to compare the result with. */
+  before?: string
 }
 
-/** Generates or edits images as background jobs. */
-export function ImagePane({ model, options, invalid, edit, start, onEdit }: Props) {
+/** Creates or processes images as background jobs. */
+export function ImagePane({ model, options, invalid, mode, start, onContinue }: Props) {
+  const info = MODE_INFO[mode]
+  const create = mode === 'image-gen'
+  const edit = mode === 'image-edit'
+  const describe = create || edit || mode === 'image-layers'
   const [prompt, setPrompt] = useState('')
   const [size, setSize] = useState('default')
   const [source, setSource] = useState<LoadedImage | null>(null)
@@ -41,6 +49,7 @@ export function ImagePane({ model, options, invalid, edit, start, onEdit }: Prop
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [results, setResults] = useState<Result[]>([])
+  const navigate = useNavigate()
   const mask = useRef<HTMLCanvasElement>(null)
   const running = useRef<string | null>(null)
   const alive = useRef(true)
@@ -84,7 +93,7 @@ export function ImagePane({ model, options, invalid, edit, start, onEdit }: Prop
 
   const submit = async (): Promise<ImageJob> => {
     const opts = { ...options }
-    if (!edit) {
+    if (create) {
       delete opts.strength
       const s = SIZES.find((x) => x.id === size)
       if (s?.width && opts.width === undefined && opts.height === undefined) Object.assign(opts, { width: s.width, height: s.height })
@@ -92,18 +101,19 @@ export function ImagePane({ model, options, invalid, edit, start, onEdit }: Prop
       return (await res.json()) as ImageJob
     }
     const fd = new FormData()
-    fd.append('prompt', prompt.trim())
+    if (describe && prompt.trim()) fd.append('prompt', prompt.trim())
     for (const img of [source!, ...refs]) fd.append('image', img.blob, 'image')
     if (painted && mask.current) {
       fd.append('mask', await maskBlob(mask.current), 'mask.png')
       fd.append('keep_unmasked', String(keep))
     }
     if (Object.keys(opts).length) fd.append('options', JSON.stringify(opts))
-    return (await (await modelPost(model.slug, 'images/edit', fd, undefined, true)).json()) as ImageJob
+    return (await (await modelPost(model.slug, `images/${info.operation}`, fd, undefined, true)).json()) as ImageJob
   }
 
   const run = async () => {
-    const text = prompt.trim()
+    const text = describe ? prompt.trim() : ''
+    const before = mode === 'image-upscale' ? source?.url : undefined
     setBusy(true)
     setErr('')
     setJob(null)
@@ -141,8 +151,9 @@ export function ImagePane({ model, options, invalid, edit, start, onEdit }: Prop
           url,
           blob,
           name: resultName(model.slug, r.seed, i, img.media_type),
-          prompt: text,
-          info: `${r.width} × ${r.height} · seed ${r.seed} · ${(r.timings.total_ms / 1000).toFixed(1)} s`,
+          title: mode === 'image-layers' ? `Layer ${i + 1} of ${r.images.length}${i === 0 ? ' (background)' : ''}` : text || MODE_INFO[mode].label,
+          info: [`${r.width} × ${r.height}`, r.seed !== undefined && `seed ${r.seed}`, `${(r.timings.total_ms / 1000).toFixed(1)} s`].filter(Boolean).join(' · '),
+          before,
         }
       })
       setResults((old) => [...made, ...old])
@@ -166,16 +177,31 @@ export function ImagePane({ model, options, invalid, edit, start, onEdit }: Prop
     if (img) setRefs((l) => [...l, img].slice(0, MAX_REFERENCES))
   }
 
-  const ready = prompt.trim() !== '' && !invalid && (!edit || source !== null)
+  const openIn = (slug: string, m: ImageMode, blob: Blob) => {
+    giveImage({ slug, mode: m, blob })
+    void navigate(`/models/${encodeURIComponent(slug)}`)
+  }
+
+  const ready = (prompt.trim() !== '' || !(create || edit)) && !invalid && (create || source !== null)
   const p = job?.progress
   return (
     <>
       <div className="card stack">
-        {edit &&
-          (source ? (
+        {!create &&
+          (!source ? (
+            <FilePick accept="image/png,image/jpeg,image/webp" file={null} onFile={pick} icon={<ImagePlus size={22} aria-hidden />} label={info.pick!} />
+          ) : edit ? (
             <MaskEditor key={source.url} image={source} canvasRef={mask} disabled={busy} onPainted={setPainted} onRemove={() => setSource(null)} />
           ) : (
-            <FilePick accept="image/png,image/jpeg,image/webp" file={null} onFile={pick} icon={<ImagePlus size={22} aria-hidden />} label="Choose the image to change" />
+            <>
+              <img className="image-source checker" src={source.url} alt="The chosen image" />
+              <div className="row gap-xs wrap">
+                <span className="muted small">{sizeText(source, mode, options, model)}</span>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setSource(null)}>
+                  <Trash2 size={14} /> Remove image
+                </button>
+              </div>
+            </>
           ))}
         {edit && painted && <Switch checked={keep} onChange={setKeep} label="Keep everything outside the marked area exactly as it is" showLabel />}
         {edit && source && (
@@ -196,16 +222,18 @@ export function ImagePane({ model, options, invalid, edit, start, onEdit }: Prop
             )}
           </div>
         )}
-        <Field label={edit ? 'What should change?' : 'What should the image show?'}>
-          <textarea
-            rows={3}
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder={edit ? 'Replace the plant with a blue vase…' : 'A red fox in a snowy forest at sunrise, photo…'}
-          />
-        </Field>
+        {describe && (
+          <Field label={edit ? 'What should change?' : create ? 'What should the image show?' : 'What does the image show? (optional)'}>
+            <textarea
+              rows={create || edit ? 3 : 2}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder={edit ? 'Replace the plant with a blue vase…' : create ? 'A red fox in a snowy forest at sunrise, photo…' : 'A poster with a title, a person and a mountain in the background…'}
+            />
+          </Field>
+        )}
         <div className="image-run">
-          {!edit && (
+          {create && (
             <select aria-label="Image size" value={size} onChange={(e) => setSize(e.target.value)}>
               {SIZES.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -215,7 +243,7 @@ export function ImagePane({ model, options, invalid, edit, start, onEdit }: Prop
             </select>
           )}
           <button type="button" className="btn btn-primary" onClick={run} disabled={!ready || busy}>
-            {busy && <Loader2 size={14} className="spin" />} {edit ? 'Change image' : 'Create image'}
+            {busy && <Loader2 size={14} className="spin" />} {info.button}
           </button>
           {busy && job && (
             <button type="button" className="btn" onClick={cancel}>
@@ -237,24 +265,77 @@ export function ImagePane({ model, options, invalid, edit, start, onEdit }: Prop
       </div>
       {results.map((r) => (
         <figure key={r.id} className="card image-result">
-          <img src={r.url} alt={r.prompt} />
+          {r.before ? <Compare before={r.before} after={r.url} /> : <img className="checker" src={r.url} alt={r.title} />}
           <figcaption>
-            <p>{r.prompt}</p>
+            <p>{r.title}</p>
             <p className="muted small">{r.info}</p>
-            <div className="row gap-xs">
+            <div className="row gap-xs wrap">
               <a className="btn btn-sm" href={r.url} download={r.name}>
                 <Download size={14} /> Download
               </a>
-              {onEdit && (
-                <button type="button" className="btn btn-sm" onClick={() => onEdit(r.blob)}>
-                  <Pencil size={14} /> Edit this image
-                </button>
-              )}
+              <ContinueWith model={model} onPick={(slug, m) => (slug === model.slug ? onContinue(m, r.blob) : openIn(slug, m, r.blob))} />
             </div>
           </figcaption>
         </figure>
       ))}
     </>
+  )
+}
+
+/** Size of the chosen image, and of the result when it gets larger. */
+function sizeText(img: LoadedImage, mode: ImageMode, options: Record<string, unknown>, model: ModelDetail): string {
+  const size = (f: number) => `${img.width * f} × ${img.height * f}`
+  const p = model.options_schema.properties?.scale
+  const scale = Number(options.scale ?? p?.default ?? p?.const)
+  return mode === 'image-upscale' && scale > 1 ? `${size(1)} → ${size(scale)}` : size(1)
+}
+
+/** Menu of everything that can be done next with a result, here or in another model. */
+function ContinueWith({ model, onPick }: { model: ModelDetail; onPick: (slug: string, mode: ImageMode) => void }) {
+  const models = useModels()
+  const list = (models.data ?? [])
+    .filter((m) => m.ready || m.slug === model.slug)
+    .sort((a, b) => Number(b.slug === model.slug) - Number(a.slug === model.slug))
+    .flatMap((m) => IMAGE_MODES.filter((c) => MODE_INFO[c].next && m.capabilities.includes(c)).map((c) => ({ m, c })))
+  if (list.length === 0) return null
+  return (
+    <select
+      className="image-next"
+      aria-label="Continue with this image"
+      value=""
+      onChange={(e) => {
+        const { m, c } = list[Number(e.target.value)]
+        onPick(m.slug, c)
+      }}
+    >
+      <option value="" disabled>
+        Continue with this image…
+      </option>
+      {list.map(({ m, c }, i) => (
+        <option key={`${m.slug} ${c}`} value={i}>
+          {MODE_INFO[c].next} · {m.name}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** Before and after on top of each other, divided by a slider. */
+function Compare({ before, after }: { before: string; after: string }) {
+  const [pos, setPos] = useState(50)
+  return (
+    <div className="image-compare">
+      <div className="mask-stage checker">
+        <img src={after} alt="Result" style={{ clipPath: `inset(0 0 0 ${pos}%)` }} />
+        <img className="image-before" src={before} alt="Before" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }} />
+        <span className="image-divider" style={{ left: `${pos}%` }} />
+      </div>
+      <label className="image-slider">
+        <span className="muted small">Before</span>
+        <input type="range" min={0} max={100} value={pos} aria-label="Share of the image that shows the original" onChange={(e) => setPos(Number(e.target.value))} />
+        <span className="muted small">After</span>
+      </label>
+    </div>
   )
 }
 

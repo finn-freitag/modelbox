@@ -1,0 +1,19 @@
+# Verified 2027-01-01: see templates/README.md for the checklist.
+id: birefnet-lite
+name: "BiRefNet lite (background removal)"
+vendor: "Zheng Peng et al. (ONNX by onnx-community)"
+description: >-
+  Small version of BiRefNet: removes the background of a picture in about 10 seconds on a small
+  CPU server. Good at thin structures; the full model is better at hair and busy backgrounds. Needs much
+  memory while it works: on servers with little RAM take IS-Net.
+license: MIT
+license_url: https://huggingface.co/ZhengPeng7/BiRefNet_lite
+capabilities: [image-cutout]
+driver: rembg
+# download size: 224005088 bytes
+model_ref:
+  url: https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx
+  sha256: "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333"
+  filename: birefnet-general-lite.onnx
+requirements: { ram: 8G, disk: 250M }
+tags: [image, cpu-ok]

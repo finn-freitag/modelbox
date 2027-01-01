@@ -3,7 +3,7 @@
 // stateless Streamable HTTP (ARCHITECTURE.md §7.3).
 //
 //   - /mcp/{slug}: tools of one model (chat, complete, embed, similarity, ocr,
-//     transcribe, generate_image, edit_image – per the template's mcp_tools), each with an "options"
+//     transcribe, generate_image, edit_image, ... – per the template's mcp_tools), each with an "options"
 //     object whose schema carries the model's adjustable options and bounds.
 //   - /mcp: the same tools with a required "model" argument (enum of the
 //     key's usable models supporting the tool) plus list_models.
@@ -220,6 +220,7 @@ var toolKind = map[string]string{
 	catalog.ToolChat: options.ApplyChat, catalog.ToolComplete: options.ApplyGenerate, catalog.ToolEmbed: options.ApplyEmbed,
 	catalog.ToolSimilarity: options.ApplyEmbed, catalog.ToolOCR: options.ApplyChat, catalog.ToolTranscribe: options.ApplyTranscribe,
 	catalog.ToolGenerateImage: options.ApplyImageGen, catalog.ToolEditImage: options.ApplyImageEdit,
+	catalog.ToolUpscaleImage: options.ApplyUpscale, catalog.ToolCutout: options.ApplyCutout, catalog.ToolSplitLayers: options.ApplyLayers,
 }
 
 // optionsSchema returns the options property schema filtered to the tool.
@@ -336,6 +337,23 @@ func (s *Server) addTool(srv *mcp.Server, pi principalInfo, tool string, ms []co
 			required = append(required, "images")
 		}
 		out = imageOutSchema()
+	case catalog.ToolUpscaleImage, catalog.ToolCutout, catalog.ToolSplitLayers:
+		switch tool {
+		case catalog.ToolUpscaleImage:
+			desc = "Enlarge an image by a factor (options.scale, 2 or 4) and sharpen its details."
+		case catalog.ToolCutout:
+			desc = "Remove the background of an image. Returns a PNG with transparency, or with options.mask_only the mask."
+		default:
+			desc = "Split an image into transparent layers (PNG), the background first. Hidden parts are filled in, so the layers can be moved. Can take several minutes."
+			props["prompt"] = map[string]any{"type": "string", "description": "Optional description of what the image shows."}
+		}
+		props["image"] = map[string]any{"type": "string", "description": "Base64 image or data URL (PNG/JPEG/WebP)."}
+		if allowURL {
+			props["url"] = map[string]any{"type": "string", "format": "uri", "description": "https URL of the image (fetched by the server; alternative to image)."}
+		} else {
+			required = append(required, "image")
+		}
+		out = imageOutSchema()
 	default:
 		return
 	}
@@ -347,7 +365,8 @@ func (s *Server) addTool(srv *mcp.Server, pi principalInfo, tool string, ms []co
 		schema["required"] = required
 	}
 	t := &mcp.Tool{Name: tool, Description: desc, InputSchema: schema, OutputSchema: out,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(allowURL && slices.Contains([]string{catalog.ToolOCR, catalog.ToolTranscribe, catalog.ToolEditImage}, tool))}}
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(allowURL && slices.Contains([]string{catalog.ToolOCR, catalog.ToolTranscribe, catalog.ToolEditImage,
+			catalog.ToolUpscaleImage, catalog.ToolCutout, catalog.ToolSplitLayers}, tool))}}
 	srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return s.call(ctx, pi, tool, ms, aggregate, req.Params.Arguments), nil
 	})
@@ -543,21 +562,29 @@ func (s *Server) run(ctx context.Context, m core.Model, tool string, a *toolArgs
 		}
 		text, _ := out["text"].(string)
 		return result(out, strings.TrimSpace(text)), 0, 0, nil
-	case catalog.ToolGenerateImage, catalog.ToolEditImage:
+	case catalog.ToolGenerateImage, catalog.ToolEditImage, catalog.ToolUpscaleImage, catalog.ToolCutout, catalog.ToolSplitLayers:
 		res, err := s.image(ctx, m, tool, a, max)
 		return res, 0, 0, err
 	}
 	return nil, 0, 0, apierr.New(apierr.Validation, "unknown tool")
 }
 
-// image generates or edits images and returns them as image content.
+// imageOps maps the image tools to operations.
+var imageOps = map[string]string{
+	catalog.ToolGenerateImage: imageapi.OpGenerate, catalog.ToolEditImage: imageapi.OpEdit, catalog.ToolUpscaleImage: imageapi.OpUpscale,
+	catalog.ToolCutout: imageapi.OpCutout, catalog.ToolSplitLayers: imageapi.OpLayers,
+}
+
+// image runs an image tool and returns the results as image content.
 func (s *Server) image(ctx context.Context, m core.Model, tool string, a *toolArgs, max int64) (*mcp.CallToolResult, error) {
-	in := gateway.ImageInput{Op: imageapi.OpGenerate, Prompt: a.Prompt, Options: a.Options}
-	if tool == catalog.ToolEditImage {
-		in.Op = imageapi.OpEdit
+	in := gateway.ImageInput{Op: imageOps[tool], Prompt: a.Prompt, Options: a.Options}
+	if in.Op != imageapi.OpGenerate {
+		if a.Image != "" { // "images" is the name for edits, which take several
+			a.Images = append([]string{a.Image}, a.Images...)
+		}
 		if a.URL != "" {
 			if len(a.Images) > 0 {
-				return nil, apierr.New(apierr.Validation, "pass either images or url")
+				return nil, apierr.New(apierr.Validation, "pass either an image or url")
 			}
 			b, err := s.fetch(ctx, a.URL, max)
 			if err != nil {
@@ -584,8 +611,13 @@ func (s *Server) image(ctx context.Context, m core.Model, tool string, a *toolAr
 	if err != nil {
 		return nil, err
 	}
-	res := result(map[string]any{"width": out.Width, "height": out.Height, "seed": out.Seed},
-		fmt.Sprintf("%d image(s), %dx%d, seed %d", len(out.Images), out.Width, out.Height, out.Seed))
+	info := map[string]any{"width": out.Width, "height": out.Height}
+	text := fmt.Sprintf("%d image(s), %dx%d", len(out.Images), out.Width, out.Height)
+	if out.Seed >= 0 {
+		info["seed"] = out.Seed
+		text += fmt.Sprintf(", seed %d", out.Seed)
+	}
+	res := result(info, text)
 	for _, b := range out.Images {
 		res.Content = append(res.Content, &mcp.ImageContent{Data: b, MIMEType: "image/" + out.Format})
 	}

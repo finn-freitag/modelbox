@@ -327,6 +327,51 @@ fs.writeFileSync('edited.png', Buffer.from((await res.json()).images[0].b64_json
     })
   }
 
+  const tools = [
+    { cap: 'image-upscale', path: 'upscale', title: 'Enlarge an image (native API)', file: 'large', description: 'The option `scale` is the factor. For large images use a background job: send the header `Prefer: respond-async` and poll `/api/v1/jobs/{id}`.', options: { scale: 2 } },
+    { cap: 'image-cutout', path: 'cutout', title: 'Remove the background (native API)', file: 'cutout', description: 'Returns a PNG with transparency. With the option `mask_only` it returns the mask, which can be used to edit only the object or only the background.', options: null },
+    { cap: 'image-layers', path: 'layers', title: 'Split an image into layers (native API)', file: 'layer', description: 'Returns one PNG per layer, the background first. This takes long: use a background job (`Prefer: respond-async`, then poll `/api/v1/jobs/{id}`).', options: { layers: 3 } },
+  ] as const
+  for (const t of tools) {
+    if (!caps.has(t.cap)) continue
+    const o = t.options && JSON.stringify(t.options)
+    const many = t.cap === 'image-layers'
+    out.push({
+      id: `native-${t.cap}`,
+      title: t.title,
+      description: t.description,
+      code: {
+        curl: `curl ${native}/images/${t.path} \\
+  ${auth} \\
+  -F image=@photo.jpg \\${o ? `\n  -F 'options=${o}' \\` : ''}
+${many ? `  | jq -r '.images[].b64_json' | { i=0; while read -r b; do echo "$b" | base64 -d > ${t.file}-$i.png; i=$((i+1)); done; }` : `  | jq -r '.images[0].b64_json' | base64 -d > ${t.file}.png`}`,
+        python: `import base64, os, requests
+
+with open("photo.jpg", "rb") as image:
+    r = requests.post(
+        "${native}/images/${t.path}",
+        headers={"Authorization": f"Bearer {os.environ['${KEY_ENV}']}"},
+        files={"image": image},${o ? `\n        data={"options": '${o}'},` : ''}
+        timeout=1800,
+    )
+r.raise_for_status()
+for i, img in enumerate(r.json()["images"]):
+    open(f"${t.file}-{i}.png", "wb").write(base64.b64decode(img["b64_json"]))`,
+        javascript: `import fs from 'node:fs'
+
+const form = new FormData()
+form.append('image', new Blob([fs.readFileSync('photo.jpg')]), 'photo.jpg')${o ? `\nform.append('options', '${o}')` : ''}
+const res = await fetch('${native}/images/${t.path}', {
+  method: 'POST',
+  headers: { Authorization: \`Bearer \${process.env.${KEY_ENV}}\` },
+  body: form,
+})
+const { images } = await res.json()
+images.forEach((img, i) => fs.writeFileSync(\`${t.file}-\${i}.png\`, Buffer.from(img.b64_json, 'base64')))`,
+      },
+    })
+  }
+
   if (caps.has('stt')) {
     out.push({
       id: 'openai-transcription',
@@ -448,8 +493,14 @@ export function mcpConfig(client: McpClient, base: string, slug?: string): { cod
 
 export type GpuKind = 'none' | 'nvidia' | 'amd' | 'intel'
 
+/** Optional parts of a node (compose profiles). */
+export interface NodeExtras {
+  images?: boolean
+  cutout?: boolean
+}
+
 /** Shell commands to set up a node with docker compose and the given enrollment token. */
-export function nodeSetupCommands(token: string, grpcEndpoint: string, gpu: GpuKind = 'none', images = false, repoRaw = 'https://raw.githubusercontent.com/finn-freitag/modelbox/main/deploy/node'): string {
+export function nodeSetupCommands(token: string, grpcEndpoint: string, gpu: GpuKind = 'none', { images, cutout }: NodeExtras = {}, repoRaw = 'https://raw.githubusercontent.com/finn-freitag/modelbox/main/deploy/node'): string {
   const files = ['docker-compose.yml', ...(gpu !== 'none' ? [`docker-compose.${gpu}.yml`] : [])]
   const fArgs = gpu !== 'none' ? ` -f docker-compose.yml -f docker-compose.${gpu}.yml` : ''
   return [
@@ -462,7 +513,13 @@ export function nodeSetupCommands(token: string, grpcEndpoint: string, gpu: GpuK
     `MODELBOX_NODE_ENROLL_TOKEN=${token}`,
     '# Address the dashboard uses to reach this node (port 7444), e.g. https://192.168.1.20:7444',
     'MODELBOX_NODE_ADVERTISE_URL=https://<this-node-ip>:7444',
-    ...(images ? ['# Image models (stable-diffusion.cpp)', 'COMPOSE_PROFILES=images', 'MODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp'] : []),
+    ...(images || cutout
+      ? [
+          `# ${[images && 'Image models (stable-diffusion.cpp)', cutout && 'background removal (rembg)'].filter(Boolean).join(', ')}`,
+          `COMPOSE_PROFILES=${[images && 'images', cutout && 'cutout'].filter(Boolean).join(',')}`,
+          `MODELBOX_NODE_DRIVERS=${['ollama', 'whispercpp', images && 'sdcpp', cutout && 'rembg'].filter(Boolean).join(',')}`,
+        ]
+      : []),
     'ENV',
     'chmod 600 .env',
     '',

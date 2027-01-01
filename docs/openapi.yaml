@@ -1270,8 +1270,8 @@ paths:
       description: |
         The first image is the one to change, up to three more are references. The result has the size of the first
         image, rounded to multiples of 16 and limited by the model's `max_megapixels`, unless `width`/`height` are set.
-        Accepts PNG, JPEG and WebP of at most 16 megapixels. The camera orientation in EXIF data is not applied: turn
-        such photos upright first.
+        Accepts PNG, JPEG and WebP of at most 16 megapixels. Photos that the camera
+        stored sideways (EXIF orientation) are turned upright first.
 
         White areas of `mask` are redrawn, black ones are kept; it is scaled to the image if necessary. Models redraw
         the kept areas with small differences. `keep_unmasked` copies them from the original instead: the result then
@@ -1321,6 +1321,195 @@ paths:
                 mask: { type: string, description: Base64 or data URL. }
                 prompt: { type: string }
                 keep_unmasked: { type: boolean, default: false }
+                options: { $ref: "#/components/schemas/OptionValues" }
+      responses:
+        "200":
+          description: The images.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageResponse" }
+        "202":
+          description: "Accepted as a background job (`Prefer: respond-async`)."
+          headers:
+            Location: { description: URL of the job, schema: { type: string } }
+            Preference-Applied: { schema: { type: string, const: respond-async } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageJob" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/images/upscale:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelImageUpscale
+      summary: Enlarge an image (capability `image-upscale`).
+      description: |
+        The option `scale` is the factor; `max_megapixels` limits the result. Models with the option `creativity`
+        invent more detail the higher it is. Accepts the same formats as `images/edit`.
+      parameters:
+        - name: Prefer
+          in: header
+          description: |
+            `respond-async` starts a background job and answers 202 at once. Recommended for the web and for slow
+            hardware: a normal request ends with an error when it exceeds `MODELBOX_INFERENCE_TIMEOUT` (default 10
+            minutes) or the timeout of a proxy in between.
+          schema: { type: string, examples: [respond-async] }
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+                options: { type: string, description: JSON object of options. }
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              additionalProperties: false
+              properties:
+                image: { type: string, description: Base64 or data URL. }
+                options: { $ref: "#/components/schemas/OptionValues" }
+      responses:
+        "200":
+          description: The images.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageResponse" }
+        "202":
+          description: "Accepted as a background job (`Prefer: respond-async`)."
+          headers:
+            Location: { description: URL of the job, schema: { type: string } }
+            Preference-Applied: { schema: { type: string, const: respond-async } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageJob" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/images/cutout:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelImageCutout
+      summary: Cut out the main object of an image (capability `image-cutout`, rembg).
+      description: |
+        The result is a PNG with a transparent background, in the size of the image. With the option
+        `mask_only` it is the mask instead: white = object, black = background, usable as `mask` of `images/edit`
+        to change the object. The result has no `seed`.
+      parameters:
+        - name: Prefer
+          in: header
+          description: |
+            `respond-async` starts a background job and answers 202 at once. Recommended for the web and for slow
+            hardware: a normal request ends with an error when it exceeds `MODELBOX_INFERENCE_TIMEOUT` (default 10
+            minutes) or the timeout of a proxy in between.
+          schema: { type: string, examples: [respond-async] }
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+                options: { type: string, description: JSON object of options. }
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              additionalProperties: false
+              properties:
+                image: { type: string, description: Base64 or data URL. }
+                options: { $ref: "#/components/schemas/OptionValues" }
+      responses:
+        "200":
+          description: The images.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageResponse" }
+        "202":
+          description: "Accepted as a background job (`Prefer: respond-async`)."
+          headers:
+            Location: { description: URL of the job, schema: { type: string } }
+            Preference-Applied: { schema: { type: string, const: respond-async } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageJob" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/images/layers:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelImageLayers
+      summary: Take an image apart into transparent layers (capability `image-layers`).
+      description: |
+        The result has as many images as the option `layers` says, the background first. All have the same size, so
+        they give the whole picture when laid on top of each other.
+      parameters:
+        - name: Prefer
+          in: header
+          description: |
+            `respond-async` starts a background job and answers 202 at once. Recommended for the web and for slow
+            hardware: a normal request ends with an error when it exceeds `MODELBOX_INFERENCE_TIMEOUT` (default 10
+            minutes) or the timeout of a proxy in between.
+          schema: { type: string, examples: [respond-async] }
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+                prompt: { type: string, maxLength: 32768, description: What the picture shows; optional. }
+                options: { type: string, description: JSON object of options. }
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              additionalProperties: false
+              properties:
+                image: { type: string, description: Base64 or data URL. }
+                prompt: { type: string, maxLength: 32768, description: What the picture shows; optional. }
                 options: { $ref: "#/components/schemas/OptionValues" }
       responses:
         "200":
@@ -2064,7 +2253,7 @@ components:
     # ---------------------------------------------------------------- images
     ImageResult:
       type: object
-      required: [images, width, height, seed, timings]
+      required: [images, width, height, timings]
       properties:
         images:
           type: array
@@ -2076,7 +2265,7 @@ components:
               media_type: { type: string, enum: [image/png, image/jpeg, image/webp] }
         width: { type: integer }
         height: { type: integer }
-        seed: { type: integer, format: int64, description: "The seed that was used; repeat it for the same image." }
+        seed: { type: integer, format: int64, description: "The seed that was used; repeat it for the same image. Absent when nothing is random (cut-outs)." }
         timings:
           type: object
           properties:
@@ -2095,7 +2284,7 @@ components:
       properties:
         id: { type: string }
         model: { type: string }
-        operation: { type: string, enum: [generate, edit] }
+        operation: { type: string, enum: [generate, edit, upscale, cutout, layers] }
         status: { type: string, enum: [queued, running, done, failed, canceled] }
         progress:
           type: object
@@ -2150,13 +2339,13 @@ components:
     # ---------------------------------------------------------------- catalog
     Capability:
       type: string
-      enum: [chat, completion, vision, embeddings, ocr, stt, tools, image-gen, image-edit]
+      enum: [chat, completion, vision, embeddings, ocr, stt, tools, image-gen, image-edit, image-upscale, image-cutout, image-layers]
     Driver:
       type: string
-      enum: [ollama, whispercpp, sdcpp]
+      enum: [ollama, whispercpp, sdcpp, rembg]
     ModelRef:
       type: object
-      description: "ollama: `name` (+ optional `digest`); whispercpp: `url`, `sha256`, `filename`; sdcpp: `recipe` and `files`."
+      description: "ollama: `name` (+ optional `digest`); whispercpp: `url`, `sha256`, `filename`; sdcpp: `recipe` and `files`; rembg: `url`, `sha256`, `filename` (the name of a rembg model with `.onnx`)."
       properties:
         name: { type: string, examples: ["gemma4:e4b", "hf.co/user/repo:Q4_K_M"] }
         digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
@@ -2322,7 +2511,7 @@ components:
         name: { type: string, maxLength: 100 }
         description: { type: string, maxLength: 2000 }
         model_ref:
-          description: "ollama: name from registry.ollama.ai or `hf.co/<user>/<repo>[:quant]`; whispercpp: huggingface.co https URL + mandatory sha256 + filename; sdcpp: recipe + files from huggingface.co."
+          description: "ollama: name from registry.ollama.ai or `hf.co/<user>/<repo>[:quant]`; whispercpp: huggingface.co https URL + mandatory sha256 + filename; sdcpp: recipe + files from huggingface.co; rembg: like whispercpp, the filename is the rembg model."
           $ref: "#/components/schemas/ModelRef"
         capabilities:
           type: array

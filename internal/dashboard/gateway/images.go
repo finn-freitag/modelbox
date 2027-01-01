@@ -6,9 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,11 +38,28 @@ const (
 // image takes up to 64 MB of memory.
 var imageWork = make(chan struct{}, 2)
 
-// ImageInput is a request to generate or edit images.
+// imageOp describes an image operation.
+type imageOp struct {
+	what string // for error messages
+	cap  catalog.Capability
+	kind string // options that apply
+	// prompt: -1 = not allowed, 0 = optional, 1 = required
+	prompt int
+}
+
+var imageOps = map[string]imageOp{
+	imageapi.OpGenerate: {"image generation", catalog.CapImageGen, options.ApplyImageGen, 1},
+	imageapi.OpEdit:     {"image editing", catalog.CapImageEdit, options.ApplyImageEdit, 1},
+	imageapi.OpUpscale:  {"upscaling images", catalog.CapImageUpscale, options.ApplyUpscale, -1},
+	imageapi.OpCutout:   {"background removal", catalog.CapImageCutout, options.ApplyCutout, -1},
+	imageapi.OpLayers:   {"splitting images into layers", catalog.CapImageLayers, options.ApplyLayers, 0},
+}
+
+// ImageInput is a request to generate or change images.
 type ImageInput struct {
-	Op     string // imageapi.OpGenerate or OpEdit
+	Op     string // imageapi.Op...
 	Prompt string
-	// Images of an edit: the one to change, then references.
+	// Images are the one to change, then references (only for edits).
 	Images [][]byte
 	// Mask marks what to redraw in the first image: white areas, or with
 	// MaskAlpha transparent ones.
@@ -56,7 +76,7 @@ type ImageOutput struct {
 	Images        [][]byte
 	Format        string // png, jpeg or webp
 	Width, Height int
-	Seed          int64
+	Seed          int64 // -1 = the operation is not random
 	Elapsed       time.Duration
 }
 
@@ -64,7 +84,6 @@ type ImageOutput struct {
 type imageRun struct {
 	g       *Gateway
 	m       core.Model
-	edit    bool
 	routes  []route
 	req     imageapi.Request
 	out     ImageOutput
@@ -73,9 +92,12 @@ type imageRun struct {
 	// pictures are big.
 	original, mask []byte
 	maskAlpha      bool
+	// alpha is the transparency of a picture to upscale; the models only know
+	// RGB.
+	alpha []byte
 }
 
-// Images generates or edits images. progress may be nil.
+// Images runs an image operation. progress may be nil.
 func (g *Gateway) Images(ctx context.Context, m core.Model, in ImageInput, progress func(imageapi.Event)) (*ImageOutput, error) {
 	run, err := g.prepareImages(ctx, m, in)
 	if err != nil {
@@ -90,25 +112,26 @@ func badImage(what string, err error) error {
 
 // prepareImages validates a request and prepares its pictures.
 func (g *Gateway) prepareImages(ctx context.Context, m core.Model, in ImageInput) (*imageRun, error) {
-	kind := options.ApplyImageGen
-	var err error
-	if in.Op == imageapi.OpEdit {
-		kind = options.ApplyImageEdit
-		err = requireCap(m, "image editing", catalog.CapImageEdit)
-	} else {
-		err = requireCap(m, "image generation", catalog.CapImageGen)
+	op, ok := imageOps[in.Op]
+	if !ok {
+		return nil, apierr.New(apierr.Validation, "unknown image operation %q", in.Op)
 	}
+	err := requireCap(m, op.what, op.cap)
 	if err != nil {
 		return nil, err
 	}
-	if in.Prompt = strings.TrimSpace(in.Prompt); in.Prompt == "" {
+	in.Prompt = strings.TrimSpace(in.Prompt)
+	switch {
+	case op.prompt > 0 && in.Prompt == "":
 		return nil, apierr.New(apierr.Validation, "prompt is required")
+	case op.prompt < 0 && in.Prompt != "":
+		return nil, apierr.New(apierr.Validation, "%s takes no prompt", op.what)
 	}
 	if len(in.Prompt) > maxPromptBytes {
 		return nil, apierr.New(apierr.Validation, "prompt longer than %d bytes", maxPromptBytes)
 	}
-	r := &imageRun{g: g, m: m, edit: in.Op == imageapi.OpEdit, req: imageapi.Request{Op: in.Op, Prompt: in.Prompt}}
-	if r.routes, err = g.MergeOptions(m, kind, in.Options); err != nil {
+	r := &imageRun{g: g, m: m, req: imageapi.Request{Op: in.Op, Prompt: in.Prompt}}
+	if r.routes, err = g.MergeOptions(m, op.kind, in.Options); err != nil {
 		return nil, err
 	}
 	opts := r.routes[0].placed[options.PlacementImage]
@@ -124,11 +147,11 @@ func (g *Gateway) prepareImages(ctx context.Context, m core.Model, in ImageInput
 	if s, ok := opts["seed"].(int64); ok {
 		r.out.Seed = s
 	}
-	if r.out.Seed < 0 {
+	if r.out.Seed < 0 && in.Op != imageapi.OpCutout {
 		r.out.Seed = rand.Int64N(1 << 31)
 	}
 
-	if !r.edit {
+	if in.Op == imageapi.OpGenerate {
 		w, h := defaultSide, defaultSide
 		if v, ok := opts["width"].(int64); ok {
 			w = int(v)
@@ -144,7 +167,15 @@ func (g *Gateway) prepareImages(ctx context.Context, m core.Model, in ImageInput
 	if err := g.requireReady(m); err != nil {
 		return nil, err // before working on the pictures
 	}
-	if err := r.prepareEdit(ctx, in, opts); err != nil {
+	if err := r.checkInputs(ctx, &in); err != nil {
+		return nil, err
+	}
+	if in.Op == imageapi.OpEdit {
+		err = r.prepareEdit(ctx, in, opts)
+	} else {
+		err = r.prepareSingle(ctx, in, opts)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -173,18 +204,26 @@ func sizeString(w, h int) string {
 	return options.FormatValue(int64(w)) + "x" + options.FormatValue(int64(h))
 }
 
-// prepareEdit decides on the size of the result and brings the pictures into
-// the form the nodes expect.
-func (r *imageRun) prepareEdit(ctx context.Context, in ImageInput, opts options.Values) error {
+// imageSlot waits until the pictures of a request may be worked on.
+func imageSlot(ctx context.Context) (release func(), err error) {
+	select {
+	case imageWork <- struct{}{}:
+		return func() { <-imageWork }, nil
+	case <-ctx.Done():
+		return nil, ctxErr(ctx)
+	}
+}
+
+// checkInputs checks the pictures of a request and turns photos upright that
+// only say how they should be turned: the image backends ignore that.
+func (r *imageRun) checkInputs(ctx context.Context, in *ImageInput) error {
 	switch {
 	case len(in.Images) == 0:
 		return apierr.New(apierr.Validation, "an image is required")
+	case in.Op != imageapi.OpEdit && (len(in.Images) > 1 || in.Mask != nil || in.KeepUnmasked):
+		return apierr.New(apierr.Validation, "%s takes exactly one image and no mask", imageOps[in.Op].what)
 	case len(in.Images) > MaxImageInputs:
 		return apierr.New(apierr.Validation, "at most %d images are allowed", MaxImageInputs)
-	case in.KeepUnmasked && in.Mask == nil:
-		return apierr.New(apierr.Validation, "keep_unmasked requires a mask")
-	case in.KeepUnmasked && r.out.Format == "webp":
-		return apierr.New(apierr.Validation, "keep_unmasked supports the output formats png and jpeg")
 	}
 	limit := r.g.Core.Settings().MaxBinaryInputBytes
 	for _, b := range append(in.Images[:len(in.Images):len(in.Images)], in.Mask) {
@@ -192,14 +231,113 @@ func (r *imageRun) prepareEdit(ctx context.Context, in ImageInput, opts options.
 			return apierr.New(apierr.PayloadTooLarge, "image exceeds %d bytes", limit)
 		}
 	}
-	format, iw, ih, err := imgproc.Size(in.Images[0])
+	in.Images = slices.Clone(in.Images)
+	for i, b := range in.Images {
+		what := "image"
+		if i > 0 {
+			what = "reference image"
+		}
+		if _, _, _, err := imgproc.Size(b); err != nil {
+			return badImage(what, err)
+		}
+		if !imgproc.Turned(b) {
+			continue
+		}
+		release, err := imageSlot(ctx)
+		if err != nil {
+			return err
+		}
+		in.Images[i], err = imgproc.Upright(b, i == 0 && in.KeepUnmasked)
+		release()
+		if err != nil {
+			return badImage(what, err)
+		}
+	}
+	return nil
+}
+
+// prepareSingle prepares the operations that take one picture.
+func (r *imageRun) prepareSingle(ctx context.Context, in ImageInput, opts options.Values) error {
+	img := in.Images[0]
+	format, w, h, err := imgproc.Size(img)
 	if err != nil {
 		return badImage("image", err)
 	}
-	for _, b := range in.Images[1:] {
-		if _, _, _, err := imgproc.Size(b); err != nil {
-			return badImage("reference image", err)
+	limit := maxPixels(opts)
+	tooLarge := func(what string, w, h int) error {
+		return (&apierr.Error{Code: apierr.InvalidOption, Message: what + " of " + sizeString(w, h) + " pixels exceeds the limit of this model (" +
+			options.FormatValue(limit/(1<<20)) + " megapixels)"}).WithDetails(map[string]any{"option": "max_megapixels"})
+	}
+	switch in.Op {
+	case imageapi.OpUpscale:
+		scale, _ := opts["scale"].(int64)
+		if scale != 1 && scale != 2 && scale != 4 {
+			return (&apierr.Error{Code: apierr.InvalidOption, Message: "scale must be 1, 2 or 4"}).WithDetails(map[string]any{"option": "scale"})
 		}
+		w, h = w*int(scale), h*int(scale)
+		limit = min(limit, imgproc.MaxPixels)
+		if float64(w)*float64(h) > limit {
+			return tooLarge("a result", w, h)
+		}
+	case imageapi.OpCutout:
+		r.out.Format = "png" // for the transparency
+		if float64(w)*float64(h) > limit {
+			return tooLarge("an image", w, h)
+		}
+	case imageapi.OpLayers:
+		r.out.Format = "png"
+		iw, ih := w, h
+		if w, h = imgproc.Fit(w, h, limit, 0, 0); w != iw || h != ih {
+			format = "" // has to be resized
+		}
+	}
+	r.out.Width, r.out.Height = w, h
+	if format == "webp" || format == "" || in.Op == imageapi.OpUpscale { // what every backend reads
+		release, err := imageSlot(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		pic, err := imgproc.Decode(img)
+		if err != nil {
+			return badImage("image", err)
+		}
+		if format == "" {
+			pic = imgproc.Resize(pic, w, h)
+		}
+		if in.Op == imageapi.OpUpscale { // needs 8 bit RGB
+			if r.out.Format == "jpeg" {
+				imgproc.Flatten(pic)
+			}
+			if a := imgproc.SplitAlpha(pic); a != nil {
+				if r.out.Format != "png" {
+					return apierr.New(apierr.Validation, "transparent images can only be upscaled to the output formats png and jpeg")
+				}
+				if r.alpha, err = imgproc.Encode(a, "png", 0); err != nil {
+					return err
+				}
+			}
+		}
+		if img, err = imgproc.Encode(pic, "png", 0); err != nil {
+			return err
+		}
+	}
+	r.req.Images = []string{base64.StdEncoding.EncodeToString(img)}
+	return nil
+}
+
+// prepareEdit decides on the size of the result and brings the pictures into
+// the form the nodes expect.
+func (r *imageRun) prepareEdit(ctx context.Context, in ImageInput, opts options.Values) error {
+	switch {
+	case in.KeepUnmasked && in.Mask == nil:
+		return apierr.New(apierr.Validation, "keep_unmasked requires a mask")
+	case in.KeepUnmasked && r.out.Format == "webp":
+		return apierr.New(apierr.Validation, "keep_unmasked supports the output formats png and jpeg")
+	}
+	format, iw, ih, err := imgproc.Size(in.Images[0])
+	if err != nil {
+		return badImage("image", err)
 	}
 
 	// The size follows the picture unless the caller asks for another one;
@@ -232,12 +370,11 @@ func (r *imageRun) prepareEdit(ctx context.Context, in ImageInput, opts options.
 		r.out.Width, r.out.Height = imgproc.Fit(iw, ih, maxPixels(opts), side("width"), side("height"))
 	}
 
-	select {
-	case imageWork <- struct{}{}:
-		defer func() { <-imageWork }()
-	case <-ctx.Done():
-		return ctxErr(ctx)
+	release, err := imageSlot(ctx)
+	if err != nil {
+		return err
 	}
+	defer release()
 	first := in.Images[0]
 	if iw != r.out.Width || ih != r.out.Height || format == "webp" {
 		img, err := imgproc.Decode(first)
@@ -290,7 +427,10 @@ func (r *imageRun) body(rt route) (io.ReadCloser, string, error) {
 		return nil, "", err
 	}
 	w, h, seed := int64(r.out.Width), int64(r.out.Height), r.out.Seed
-	req.Options.Width, req.Options.Height, req.Options.Seed = &w, &h, &seed
+	req.Options.Width, req.Options.Height = &w, &h
+	if seed >= 0 {
+		req.Options.Seed = &seed
+	}
 	if r.original != nil { // encoded after compositing
 		png := "png"
 		req.Options.OutputFormat, req.Options.OutputCompression = &png, nil
@@ -365,14 +505,18 @@ func (r *imageRun) finish(ctx context.Context, b []byte) ([]byte, error) {
 			return nil, errors.New("got " + format + " instead of " + r.out.Format)
 		}
 		r.out.Width, r.out.Height = w, h
-		return imgproc.MarkAI(b, r.edit), nil
+		if r.alpha != nil {
+			if b, err = r.restoreAlpha(ctx, b); err != nil {
+				return nil, err
+			}
+		}
+		return r.mark(b), nil
 	}
-	select {
-	case imageWork <- struct{}{}:
-		defer func() { <-imageWork }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	release, err := imageSlot(ctx)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 	edited, err := imgproc.Decode(b)
 	if err != nil {
 		return nil, err
@@ -390,7 +534,35 @@ func (r *imageRun) finish(ctx context.Context, b []byte) ([]byte, error) {
 	if b, err = imgproc.Encode(img, r.out.Format, r.quality); err != nil {
 		return nil, err
 	}
-	return imgproc.MarkAI(b, r.edit), nil
+	return r.mark(b), nil
+}
+
+// restoreAlpha makes an enlarged picture as transparent as the original was.
+func (r *imageRun) restoreAlpha(ctx context.Context, b []byte) ([]byte, error) {
+	release, err := imageSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	img, err := imgproc.Decode(b)
+	if err != nil {
+		return nil, err
+	}
+	alpha, err := png.Decode(bytes.NewReader(r.alpha))
+	if err != nil {
+		return nil, err
+	}
+	imgproc.JoinAlpha(img, alpha.(*image.Gray))
+	return imgproc.Encode(img, r.out.Format, r.quality)
+}
+
+// mark labels a result as made, or for existing pictures changed, by AI.
+// Removing the background does not draw anything, so that is not labelled.
+func (r *imageRun) mark(b []byte) []byte {
+	if r.req.Op == imageapi.OpCutout {
+		return b
+	}
+	return imgproc.MarkAI(b, r.req.Op != imageapi.OpGenerate)
 }
 
 // ImageBytes decodes a base64 image or data URL of a JSON request.

@@ -52,3 +52,7 @@ drivers:
   #   models_dir: /models/sdcpp # must be the --model-dir of sd-server
   #   max_download_size: 48G    # per file
   #   unload_after: 10m         # keep equal to --weight-residency-ttl
+  # rembg:                     # background removal (rembg s)
+  #   url: http://rembg:7000
+  #   models_dir: /models/rembg # must be rembg's U2NET_HOME
+  #   max_download_size: 4G

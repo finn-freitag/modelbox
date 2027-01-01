@@ -11,14 +11,17 @@ const Path = "/v1/images"
 const (
 	OpGenerate = "generate" // text → image
 	OpEdit     = "edit"     // image(s) + text → image, optionally only where Mask is white
+	OpUpscale  = "upscale"  // image → larger image
+	OpCutout   = "cutout"   // image → image without background, or its mask
+	OpLayers   = "layers"   // image → transparent layers, the background first
 )
 
 // Request is one image job. Image data is base64 without a data URL prefix.
 type Request struct {
 	Op     string `json:"op"`
-	Prompt string `json:"prompt"`
-	// Images are the inputs of an edit; the first one is the image to change,
-	// further ones are references.
+	Prompt string `json:"prompt,omitempty"`
+	// Images are the inputs; the first one is the image to change, further ones
+	// (only for edits) are references.
 	Images []string `json:"images,omitempty"`
 	// Mask is a grayscale image of the same size as the first input: white =
 	// redraw, black = keep.
@@ -26,7 +29,7 @@ type Request struct {
 	Options Options `json:"options"`
 }
 
-// Options are the parameters of a job (see options.Specs for driver sdcpp);
+// Options are the parameters of a job (see options.Specs for the drivers);
 // nil = the model's default.
 type Options struct {
 	Width             *int64   `json:"width,omitempty"`
@@ -44,6 +47,11 @@ type Options struct {
 	OutputFormat      *string  `json:"output_format,omitempty"`
 	OutputCompression *int64   `json:"output_compression,omitempty"`
 	VAETiling         *bool    `json:"vae_tiling,omitempty"`
+	Scale             *int64   `json:"scale,omitempty"`
+	Creativity        *int64   `json:"creativity,omitempty"`
+	Layers            *int64   `json:"layers,omitempty"`
+	MaskOnly          *bool    `json:"mask_only,omitempty"`
+	CleanEdges        *bool    `json:"clean_edges,omitempty"`
 }
 
 // Event statuses. Done, Failed end the stream.

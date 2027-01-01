@@ -5,6 +5,7 @@ const (
 	DriverOllama     = "ollama"
 	DriverWhisperCPP = "whispercpp"
 	DriverSDCPP      = "sdcpp"
+	DriverRembg      = "rembg"
 )
 
 // Endpoint kinds used in Spec.Applies.
@@ -15,6 +16,9 @@ const (
 	ApplyTranscribe = "transcribe"
 	ApplyImageGen   = "image-generate"
 	ApplyImageEdit  = "image-edit"
+	ApplyUpscale    = "image-upscale"
+	ApplyCutout     = "image-cutout"
+	ApplyLayers     = "image-layers"
 )
 
 func f(v float64) *float64 { return &v }
@@ -25,6 +29,10 @@ var (
 	whisperA = []string{ApplyTranscribe}
 	imageAll = []string{ApplyImageGen, ApplyImageEdit}
 	imageEd  = []string{ApplyImageEdit}
+	// Splitting into layers samples like an edit.
+	imageSampled = []string{ApplyImageGen, ApplyImageEdit, ApplyLayers}
+	upscale      = []string{ApplyUpscale}
+	cutout       = []string{ApplyCutout}
 )
 
 // ollamaSpecs: names and semantics follow ollama api/types.go (Options and
@@ -164,30 +172,46 @@ var sdcppSpecs = []Spec{
 		Description: "Image height in pixels, rounded to a multiple of 16. Edits use the size of the input image when unset."},
 	{Name: "n", Type: TypeInt, Min: f(1), Max: f(8), Default: int64(1), Placement: PlacementImage, Applies: imageAll,
 		Description: "Number of images; they are computed one after the other."},
-	{Name: "steps", Type: TypeInt, Min: f(1), Max: f(150), Placement: PlacementImage, Applies: imageAll,
+	{Name: "steps", Type: TypeInt, Min: f(1), Max: f(150), Placement: PlacementImage, Applies: imageSampled,
 		Description: "Sampling steps. Time grows linearly with them; distilled (turbo) models need 4 to 9."},
-	{Name: "cfg_scale", Type: TypeFloat, Min: f(0), Max: f(30), Placement: PlacementImage, Applies: imageAll,
+	{Name: "cfg_scale", Type: TypeFloat, Min: f(0), Max: f(30), Placement: PlacementImage, Applies: imageSampled,
 		Description: "How strictly the image follows the prompt. 1 turns guidance off, as distilled models expect; higher values double the time."},
-	{Name: "distilled_guidance", Type: TypeFloat, Min: f(0), Max: f(100), Placement: PlacementImage, Applies: imageAll,
+	{Name: "distilled_guidance", Type: TypeFloat, Min: f(0), Max: f(100), Placement: PlacementImage, Applies: imageSampled,
 		Description: "Guidance value of models that were trained with one (FLUX dev family)."},
-	{Name: "negative_prompt", Type: TypeString, MaxLen: 8192, Placement: PlacementImage, Applies: imageAll,
+	{Name: "negative_prompt", Type: TypeString, MaxLen: 8192, Placement: PlacementImage, Applies: imageSampled,
 		Description: "What should not be in the image. Only works with cfg_scale above 1."},
-	{Name: "seed", Type: TypeInt, Min: f(-1), Max: f(4294967295), Placement: PlacementImage, Applies: imageAll,
+	{Name: "seed", Type: TypeInt, Min: f(-1), Max: f(4294967295), Placement: PlacementImage, Applies: []string{ApplyImageGen, ApplyImageEdit, ApplyLayers, ApplyUpscale},
 		Description: "Random seed; a fixed seed makes the image reproducible. Unset or -1 = random (the response tells which)."},
 	{Name: "strength", Type: TypeFloat, Min: f(0), Max: f(1), Default: 1.0, Placement: PlacementImage, Applies: imageEd,
 		Description: "How much the edited area may change: 1 redraws it, lower values keep its structure. Used with a mask and by models without reference images."},
-	{Name: "sampler", Type: TypeEnum, Enum: sdSamplers, Placement: PlacementImage, Applies: imageAll,
+	{Name: "sampler", Type: TypeEnum, Enum: sdSamplers, Placement: PlacementImage, Applies: imageSampled,
 		Description: "Sampling method."},
-	{Name: "scheduler", Type: TypeEnum, Enum: sdSchedulers, Placement: PlacementImage, Applies: imageAll,
+	{Name: "scheduler", Type: TypeEnum, Enum: sdSchedulers, Placement: PlacementImage, Applies: imageSampled,
 		Description: "Noise schedule."},
-	{Name: "flow_shift", Type: TypeFloat, Min: f(0), Max: f(100), Placement: PlacementImage, Applies: imageAll,
+	{Name: "flow_shift", Type: TypeFloat, Min: f(0), Max: f(100), Placement: PlacementImage, Applies: imageSampled,
 		Description: "Shift of the noise schedule of flow models; higher values favour composition over detail."},
-	{Name: "output_format", Type: TypeEnum, Enum: []string{"png", "jpeg", "webp"}, Default: "png", Placement: PlacementImage, Applies: imageAll,
+	{Name: "output_format", Type: TypeEnum, Enum: []string{"png", "jpeg", "webp"}, Default: "png", Placement: PlacementImage, Applies: []string{ApplyImageGen, ApplyImageEdit, ApplyUpscale},
 		Description: "File format of the result. PNG is lossless."},
-	{Name: "output_compression", Type: TypeInt, Min: f(0), Max: f(100), Placement: PlacementImage, Applies: imageAll,
+	{Name: "output_compression", Type: TypeInt, Min: f(0), Max: f(100), Placement: PlacementImage, Applies: []string{ApplyImageGen, ApplyImageEdit, ApplyUpscale},
 		Description: "Quality of JPEG and WebP output (100 = best)."},
-	{Name: "max_megapixels", Type: TypeFloat, Min: f(0.05), Max: f(32), Default: 4.0, DeploymentLevel: true, Placement: PlacementImage, Applies: imageAll,
-		Description: "Largest image as a multiple of 1024 x 1024 pixels. Time and memory grow with it."},
-	{Name: "vae_tiling", Type: TypeBool, Default: false, DeploymentLevel: true, Placement: PlacementImage, Applies: imageAll,
+	{Name: "scale", Type: TypeInt, Min: f(1), Max: f(4), Default: int64(2), Placement: PlacementImage, Applies: upscale,
+		Description: "Enlargement factor for width and height: 2 or 4; 1 keeps the size and only adds detail, which not every model can do."},
+	{Name: "creativity", Type: TypeInt, Min: f(0), Max: f(8), Default: int64(2), Placement: PlacementImage, Applies: upscale,
+		Description: "How much detail the model may invent. Low values stay close to the original and keep text readable. Ignored by models without this setting."},
+	{Name: "layers", Type: TypeInt, Min: f(1), Max: f(10), Default: int64(3), Placement: PlacementImage, Applies: []string{ApplyLayers},
+		Description: "Number of layers to split the image into. Time and memory grow with it."},
+	{Name: "max_megapixels", Type: TypeFloat, Min: f(0.05), Max: f(32), Default: 4.0, DeploymentLevel: true, Placement: PlacementImage, Applies: []string{ApplyImageGen, ApplyImageEdit, ApplyLayers, ApplyUpscale},
+		Description: "Largest result as a multiple of 1024 x 1024 pixels. Time and memory grow with it."},
+	{Name: "vae_tiling", Type: TypeBool, Default: false, DeploymentLevel: true, Placement: PlacementImage, Applies: imageSampled,
 		Description: "Convert between pixels and the model's latent space in tiles: much less memory for large images, slightly slower."},
+}
+
+// rembgSpecs: parameters of background removal.
+var rembgSpecs = []Spec{
+	{Name: "mask_only", Type: TypeBool, Default: false, Placement: PlacementImage, Applies: cutout,
+		Description: "Return the mask (white = foreground) instead of the picture with a transparent background."},
+	{Name: "clean_edges", Type: TypeBool, Default: false, Placement: PlacementImage, Applies: cutout,
+		Description: "Remove the color of the old background from half-transparent edges such as hair. Takes a little longer."},
+	{Name: "max_megapixels", Type: TypeFloat, Min: f(0.05), Max: f(16), Default: 16.0, DeploymentLevel: true, Placement: PlacementImage, Applies: cutout,
+		Description: "Largest image as a multiple of 1024 x 1024 pixels."},
 }

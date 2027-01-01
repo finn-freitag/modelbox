@@ -1,0 +1,30 @@
+# Verified 2027-01-01: see templates/README.md for the checklist.
+id: kandinsky-imagesr-flash
+name: "Kandinsky ImageSR 2.0 Flash (upscaling)"
+vendor: "Kandinsky Lab"
+description: >-
+  Enlarges pictures 2 or 4 times, or only improves them at the same size, by drawing plausible new
+  detail with a diffusion model. The option creativity decides how much it may invent: 0 to 2 keep text
+  and faces close to the original. Time and memory grow with the size of the result; without a GPU it takes
+  about 5 minutes per megapixel.
+license: MIT
+license_url: https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash
+capabilities: [image-upscale]
+driver: sdcpp
+# download size: 2412313724 bytes; the VAE is the same file as in z-image-turbo
+model_ref:
+  recipe: upscale-kandinsky-flash
+  files:
+    - role: diffusion_model
+      url: https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot/resolve/b20680de1a5f756a0fa0c4f25683c656460263e2/Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot.safetensors
+      sha256: "8f40eb1821cf3391f54a688fa955c701d06cd577b27ac5b191636b6bd85f38d9"
+      filename: Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot.safetensors
+      size: 2077009336
+    - role: vae
+      url: https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors
+      sha256: "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+      filename: flux1-ae.safetensors
+      size: 335304388
+requirements: { ram: 8G, disk: 2500M, vram: 0, prefers_gpu: true }
+defaults: { scale: 2, creativity: 2, max_megapixels: 4 }
+tags: [image, gpu-recommended]

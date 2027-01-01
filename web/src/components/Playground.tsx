@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileAudio, ImagePlus, Loader2, Paperclip, RotateCcw, Send, Square, X } from 'lucide-react'
 import { modelPost } from '../api/client'
 import type { ModelDetail, NativeChatChunk, NativeEmbedResponse, NativeMessage, NativeOCRResponse, Timings, TranscriptionResponse, Usage } from '../api/types'
@@ -7,13 +7,16 @@ import type { RawValue } from '../lib/schemaForm'
 import { readNDJSON } from '../lib/sse'
 import { cosine, fileToBase64 } from '../lib/vector'
 import { errorMessage } from '../lib/format'
+import { clearImage, imageFor } from '../lib/handoff'
+import { IMAGE_MODES, MODE_INFO } from '../lib/image'
+import type { ImageMode } from '../lib/image'
 import { FilePick } from './FilePick'
 import { ImagePane } from './ImagePane'
 import { OptionsForm } from './OptionsForm'
 import { Badge, CopyButton, Field, Segmented } from './ui'
 import { useToast } from './toast'
 
-type Mode = 'chat' | 'embed' | 'ocr' | 'stt' | 'image-gen' | 'image-edit'
+type Mode = 'chat' | 'embed' | 'ocr' | 'stt' | ImageMode
 
 export function Playground({ model }: { model: ModelDetail }) {
   const caps = model.capabilities
@@ -23,19 +26,21 @@ export function Playground({ model }: { model: ModelDetail }) {
     if (caps.includes('ocr')) m.push({ id: 'ocr', label: 'OCR' })
     if (caps.includes('embeddings')) m.push({ id: 'embed', label: 'Embeddings' })
     if (caps.includes('stt')) m.push({ id: 'stt', label: 'Transcription' })
-    if (caps.includes('image-gen')) m.push({ id: 'image-gen', label: 'Create' })
-    if (caps.includes('image-edit')) m.push({ id: 'image-edit', label: 'Edit' })
+    for (const c of IMAGE_MODES) if (caps.includes(c)) m.push({ id: c, label: MODE_INFO[c].label })
     return m
   }, [caps])
-  const [mode, setMode] = useState<Mode>(modes[0]?.id ?? 'chat')
-  const [toEdit, setToEdit] = useState<{ blob: Blob } | null>(null)
+  // An image from another model's playground opens the mode it was sent to.
+  const [input, setInput] = useState<{ mode: Mode; blob: Blob } | null>(() => imageFor(model.slug) as { mode: Mode; blob: Blob } | null)
+  useEffect(clearImage, [])
+  const [mode, setMode] = useState<Mode>(input?.mode ?? modes[0]?.id ?? 'chat')
   // strength only exists for edits; the API rejects it otherwise.
   const fields = useMemo(() => describeSchema(model.options_schema).filter((f) => mode !== 'image-gen' || f.name !== 'strength'), [model.options_schema, mode])
   const [raw, setRaw] = useState<Record<string, RawValue>>({})
   const { options, errors } = buildOptions(fields, raw)
-  const editImage = (blob: Blob) => {
-    setToEdit({ blob })
-    setMode('image-edit')
+  const continueWith = (m: ImageMode, blob: Blob) => {
+    setInput({ mode: m, blob })
+    setMode(m)
+    window.scrollTo({ top: 0 })
   }
   const invalid = Object.keys(errors).length > 0
 
@@ -52,14 +57,12 @@ export function Playground({ model }: { model: ModelDetail }) {
         {mode === 'embed' && <EmbedPane model={model} options={options} invalid={invalid} />}
         {mode === 'ocr' && <OcrPane model={model} options={options} invalid={invalid} />}
         {mode === 'stt' && <SttPane model={model} options={options} invalid={invalid} />}
-        {/* Both stay mounted, so that switching does not lose images or cancel a job. */}
-        {(['image-gen', 'image-edit'] as const)
-          .filter((c) => caps.includes(c))
-          .map((c) => (
-            <div key={c} className="image-pane" hidden={mode !== c}>
-              <ImagePane model={model} options={options} invalid={invalid} edit={c === 'image-edit'} start={c === 'image-edit' ? toEdit : null} onEdit={caps.includes('image-edit') ? editImage : undefined} />
-            </div>
-          ))}
+        {/* All stay mounted, so that switching does not lose images or cancel a job. */}
+        {IMAGE_MODES.filter((c) => caps.includes(c)).map((c) => (
+          <div key={c} className="image-pane" hidden={mode !== c}>
+            <ImagePane model={model} options={options} invalid={invalid} mode={c} start={input?.mode === c ? input : null} onContinue={continueWith} />
+          </div>
+        ))}
       </div>
       <aside className="playground-side card" aria-label="Request options">
         <div className="between">

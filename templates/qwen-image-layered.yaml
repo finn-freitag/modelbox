@@ -1,0 +1,36 @@
+# Verified 2027-01-01: see templates/README.md for the checklist.
+id: qwen-image-layered
+name: "Qwen-Image-Layered (Q4_K_M)"
+vendor: "Alibaba Qwen (GGUF by Unsloth)"
+description: >-
+  Splits a picture into transparent layers, the background first, so that single elements can be moved,
+  exchanged or edited. Parts that were hidden are filled in. The layers are drawn anew, so they are not
+  pixel-identical to the original; to cut out the main subject exactly, use a background removal model.
+  Works best at about 640 x 640 pixels. Needs a large GPU.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen-Image-Layered
+capabilities: [image-layers]
+driver: sdcpp
+# download size: 17780247848 bytes; the text encoder is the same file as in qwen-image-2512
+model_ref:
+  recipe: qwen-image-layered
+  files:
+    - role: diffusion_model
+      url: https://huggingface.co/unsloth/Qwen-Image-Layered-GGUF/resolve/4bb0a560b7a8fb190b10498992ea39af5a80ff04/qwen-image-layered-Q4_K_M.gguf
+      sha256: "6eedc0c9a08f91f1f39959b9ac991d643d351baf45d1248267c4fdd61645dfd0"
+      filename: qwen-image-layered-Q4_K_M.gguf
+      size: 12843358848
+    - role: llm
+      url: https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf
+      sha256: "d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503"
+      filename: Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf
+      size: 4683072384
+    - role: vae
+      url: https://huggingface.co/Comfy-Org/Qwen-Image-Layered/resolve/02130716aaf54a36f84c9fcfa8a373ab06284e2b/split_files/vae/qwen_image_layered_vae.safetensors
+      sha256: "c5320595fc61859ccdd0282184208f7b781c983b8ce4c6bc3e7723a807d3d28d"
+      filename: qwen_image_layered_vae.safetensors
+      size: 253816616
+requirements: { ram: 20G, disk: 18G, vram: 0, prefers_gpu: true }
+defaults: { layers: 3, steps: 20, cfg_scale: 4, max_megapixels: 0.4 }
+limits: { steps: { max: 60 } }
+tags: [image, large, gpu-recommended]

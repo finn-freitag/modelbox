@@ -1,0 +1,25 @@
+# Verified 2027-01-01: see templates/README.md for the checklist.
+id: real-esrgan-x4plus
+name: "Real-ESRGAN x4plus (upscaling)"
+vendor: "Xintao Wang et al., Tencent ARC"
+description: >-
+  Enlarges pictures 2 or 4 times and removes blur, noise and compression artifacts. Stays close to the
+  original and works on a CPU (about 40 seconds per megapixel of a 4x result). Surfaces can look a bit
+  smooth; the Kandinsky upscaler draws more natural detail but needs more memory.
+license: BSD-3-Clause
+license_url: https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE
+capabilities: [image-upscale]
+driver: sdcpp
+# download size: 66857836 bytes
+model_ref:
+  recipe: upscale-esrgan
+  files:
+    - role: upscaler
+      url: https://huggingface.co/Comfy-Org/Real-ESRGAN/resolve/5fd49b7b278836f48af63ecd314d0f98ab336105/RealESRGAN_x4plus.safetensors
+      sha256: "37f9a931c215f040aa6d50f711f2cb115f713c46df1d0d6469a8bd7bfe9a60bb"
+      filename: RealESRGAN_x4plus.safetensors
+      size: 66857836
+requirements: { ram: 2G, disk: 70M, vram: 0, prefers_gpu: true }
+defaults: { scale: 4, max_megapixels: 16 }
+limits: { scale: { min: 2 } }
+tags: [image, small, cpu-ok, recommended]

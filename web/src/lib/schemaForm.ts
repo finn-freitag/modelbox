@@ -114,6 +114,11 @@ const GROUP_OF: Record<string, OptionGroup> = {
   sampler: 'image',
   scheduler: 'image',
   flow_shift: 'image',
+  scale: 'image',
+  creativity: 'image',
+  layers: 'image',
+  mask_only: 'image',
+  clean_edges: 'image',
   max_megapixels: 'runtime',
   vae_tiling: 'runtime',
   output_format: 'output',
@@ -121,6 +126,11 @@ const GROUP_OF: Record<string, OptionGroup> = {
 }
 
 const ORDER = [
+  'scale',
+  'creativity',
+  'layers',
+  'mask_only',
+  'clean_edges',
   'width',
   'height',
   'n',

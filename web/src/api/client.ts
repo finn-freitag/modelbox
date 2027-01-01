@@ -17,6 +17,7 @@ import type {
   EnrollTokenCreate,
   EnrollTokenCreated,
   ImageJob,
+  ImageOperation,
   Info,
   Me,
   ModelDetail,
@@ -181,7 +182,7 @@ export function inferenceHeadersFor(json: boolean): Record<string, string> {
  * bodies or FormData (OCR/transcription uploads). Returns the raw Response so
  * callers can stream NDJSON. async asks for a background job (images).
  */
-export async function modelPost(slug: string, action: 'chat' | 'generate' | 'embed' | 'ocr' | 'transcribe' | 'images/generate' | 'images/edit', body: unknown, signal?: AbortSignal, async = false): Promise<Response> {
+export async function modelPost(slug: string, action: 'chat' | 'generate' | 'embed' | 'ocr' | 'transcribe' | `images/${ImageOperation}`, body: unknown, signal?: AbortSignal, async = false): Promise<Response> {
   const path = `${API_BASE}/models/${encodeURIComponent(slug)}/${action}`
   if (import.meta.env.VITE_MOCK === '1') {
     const { mockInference } = await import('./mock')

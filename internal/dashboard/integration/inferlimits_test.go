@@ -18,6 +18,12 @@ func readyDeployment(t *testing.T, e *env, templateID string) (*agent, *store.De
 	a := newAgent(t, e, e.enrollToken())
 	a.connect()
 	eventually(t, "online", func() bool { return e.core.Online(a.nodeID) })
+	return a, deployReady(t, e, a, templateID)
+}
+
+// deployReady deploys a template on a and waits until it is ready.
+func deployReady(t *testing.T, e *env, a *agent, templateID string) *store.Deployment {
+	t.Helper()
 	d, err := e.core.CreateDeployment(context.Background(), e.adminActor(), core.DeploymentInput{TemplateID: templateID})
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +34,7 @@ func readyDeployment(t *testing.T, e *env, templateID string) (*agent, *store.De
 		x, _ := e.store.Q().GetDeployment(context.Background(), d.ID)
 		return x.Phase() == "ready"
 	})
-	return a, d
+	return d
 }
 
 // M4: load-time options and keep_alive are deployment-level: rejected per

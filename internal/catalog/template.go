@@ -21,6 +21,7 @@ const (
 	DriverOllama     = options.DriverOllama
 	DriverWhisperCPP = options.DriverWhisperCPP
 	DriverSDCPP      = options.DriverSDCPP
+	DriverRembg      = options.DriverRembg
 )
 
 // Capability is something a model can do.
@@ -37,10 +38,16 @@ const (
 	CapTools      Capability = "tools"
 	CapImageGen   Capability = "image-gen"
 	CapImageEdit  Capability = "image-edit"
+	// CapImageUpscale enlarges pictures, CapImageCutout removes their
+	// background, CapImageLayers splits them into layers.
+	CapImageUpscale Capability = "image-upscale"
+	CapImageCutout  Capability = "image-cutout"
+	CapImageLayers  Capability = "image-layers"
 )
 
 // AllCapabilities lists every valid capability.
-var AllCapabilities = []Capability{CapChat, CapCompletion, CapVision, CapEmbeddings, CapOCR, CapSTT, CapTools, CapImageGen, CapImageEdit}
+var AllCapabilities = []Capability{CapChat, CapCompletion, CapVision, CapEmbeddings, CapOCR, CapSTT, CapTools, CapImageGen, CapImageEdit,
+	CapImageUpscale, CapImageCutout, CapImageLayers}
 
 // MCP tool names a template can expose.
 const (
@@ -53,10 +60,14 @@ const (
 
 	ToolGenerateImage = "generate_image"
 	ToolEditImage     = "edit_image"
+	ToolUpscaleImage  = "upscale_image"
+	ToolCutout        = "remove_background"
+	ToolSplitLayers   = "split_layers"
 )
 
 // AllMCPTools lists every valid MCP tool name.
-var AllMCPTools = []string{ToolChat, ToolComplete, ToolEmbed, ToolSimilarity, ToolOCR, ToolTranscribe, ToolGenerateImage, ToolEditImage}
+var AllMCPTools = []string{ToolChat, ToolComplete, ToolEmbed, ToolSimilarity, ToolOCR, ToolTranscribe, ToolGenerateImage, ToolEditImage,
+	ToolUpscaleImage, ToolCutout, ToolSplitLayers}
 
 // Template describes one installable model. YAML tags define the template
 // file format, JSON tags the catalog.json / API format.
@@ -84,7 +95,7 @@ type Template struct {
 }
 
 // ModelRef identifies the model artifact. Ollama templates use Name (and
-// optionally Digest); whispercpp templates use URL, SHA256 and Filename;
+// optionally Digest); whispercpp and rembg templates use URL, SHA256 and Filename;
 // sdcpp templates use Recipe and Files.
 type ModelRef struct {
 	// Name is the ollama model name, e.g. "gemma4:e4b" or "hf.co/user/repo:Q4_K_M".
@@ -116,7 +127,7 @@ type ModelFile struct {
 	Size int64 `yaml:"size,omitempty" json:"size,omitempty"`
 }
 
-// IsFile reports whether the reference is a file download (whispercpp).
+// IsFile reports whether the reference is a file download (whispercpp, rembg).
 func (r ModelRef) IsFile() bool { return r.URL != "" }
 
 // Key is the identity of the model on a node, as drivers report it: the
@@ -178,8 +189,10 @@ func (t *Template) EffectiveMCPTools() []string {
 
 // MCPToolsFor derives MCP tools from capabilities: chat→chat,
 // completion→complete, embeddings→embed+similarity, ocr→ocr,
-// stt→transcribe, image-gen→generate_image, image-edit→edit_image. vision and tools add no tool of their own. The result
-// is in AllMCPTools order.
+// stt→transcribe, image-gen→generate_image, image-edit→edit_image,
+// image-upscale→upscale_image, image-cutout→remove_background,
+// image-layers→split_layers. vision and tools add no tool of their own. The
+// result is in AllMCPTools order.
 func MCPToolsFor(caps []Capability) []string {
 	want := map[string]bool{}
 	for _, c := range caps {
@@ -198,6 +211,12 @@ func MCPToolsFor(caps []Capability) []string {
 			want[ToolGenerateImage] = true
 		case CapImageEdit:
 			want[ToolEditImage] = true
+		case CapImageUpscale:
+			want[ToolUpscaleImage] = true
+		case CapImageCutout:
+			want[ToolCutout] = true
+		case CapImageLayers:
+			want[ToolSplitLayers] = true
 		}
 	}
 	var out []string

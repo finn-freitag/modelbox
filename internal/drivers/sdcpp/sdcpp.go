@@ -1,5 +1,6 @@
 // Package sdcpp implements the modelbox driver for stable-diffusion.cpp's
-// server (sd-server): image generation and editing.
+// server (sd-server): image generation, editing, upscaling and splitting into
+// layers.
 //
 // A model consists of several files (diffusion model, text encoder, VAE, ...)
 // and the name of the sd-server recipe that says how they work together. The
@@ -11,7 +12,9 @@
 // Nothing of sd-server's own API is exposed. The node proxy hands requests to
 // ServeInference, which accepts a small, strictly decoded request (package
 // imageapi), submits a native job, reports its progress and cancels it when
-// the caller goes away. This keeps sd-server's script, download and media
+// the caller goes away. Upscaling is only available through sd-server's script
+// engine; the driver sends its own scripts (scripts/), into which nothing of
+// the request goes but the image and checked numbers. This keeps sd-server's script, download and media
 // endpoints, and the parameters its OpenAI API reads out of prompts, out of
 // reach.
 //
@@ -21,6 +24,7 @@
 //	  sdcpp:
 //	    url: http://sdcpp:8368     # default
 //	    models_dir: /models/sdcpp  # default; sd-server's --model-dir
+//	    server_models_dir: /models/sdcpp  # models_dir as seen by sd-server (default: models_dir)
 //	    max_download_size: 48G     # default, per file
 //	    unload_after: 10m          # default; sd-server's --weight-residency-ttl
 //	    api_key: ""                # if sd-server runs with --api-key
@@ -74,6 +78,7 @@ func init() { drivers.Register(Name, New) }
 type Config struct {
 	URL             string        `yaml:"url"`
 	ModelsDir       string        `yaml:"models_dir"`
+	ServerModelsDir string        `yaml:"server_models_dir"`
 	MaxDownloadSize catalog.Size  `yaml:"max_download_size"`
 	UnloadAfter     time.Duration `yaml:"unload_after"`
 	APIKey          string        `yaml:"api_key"`
@@ -83,6 +88,7 @@ type Config struct {
 type Driver struct {
 	base        *url.URL
 	dir         string
+	serverDir   string
 	apiKey      string
 	unloadAfter time.Duration
 	store       *filestore.Store
@@ -129,6 +135,12 @@ func NewWithConfig(env drivers.Env, c Config) (*Driver, error) {
 	if c.ModelsDir == "" {
 		c.ModelsDir = DefaultModelsDir
 	}
+	if c.ServerModelsDir == "" {
+		c.ServerModelsDir = c.ModelsDir
+	}
+	if strings.ContainsFunc(c.ServerModelsDir, func(r rune) bool { return r < 32 || r == '"' || r == '\\' }) {
+		return nil, fmt.Errorf("sdcpp: invalid server_models_dir %q", c.ServerModelsDir)
+	}
 	if c.MaxDownloadSize <= 0 {
 		c.MaxDownloadSize = DefaultMaxDownloadSize
 	}
@@ -164,7 +176,7 @@ func NewWithConfig(env drivers.Env, c Config) (*Driver, error) {
 			IdleConnTimeout:     90 * time.Second,
 		}
 	}
-	return &Driver{base: u, dir: filepath.Clean(c.ModelsDir), apiKey: c.APIKey, unloadAfter: c.UnloadAfter, store: store, log: log,
+	return &Driver{base: u, dir: filepath.Clean(c.ModelsDir), serverDir: path.Clean(c.ServerModelsDir), apiKey: c.APIKey, unloadAfter: c.UnloadAfter, store: store, log: log,
 		poll: 500 * time.Millisecond,
 		api: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -249,8 +261,12 @@ func (d *Driver) call(ctx context.Context, method, p string, body, out any) erro
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// recipe returns a recipe of sd-server; ok is false if it does not have it.
+// recipe returns a recipe of sd-server or of this driver; ok is false if there
+// is none.
 func (d *Driver) recipe(ctx context.Context, id string) (r recipe, ok bool, err error) {
+	if s, ok := scripts[id]; ok {
+		return recipe{slots: s.roles, required: s.roles}, true, nil
+	}
 	d.mu.Lock()
 	r, ok = d.recipes[id]
 	d.mu.Unlock()
@@ -319,7 +335,8 @@ func (d *Driver) checkRecipe(ctx context.Context, set *modelboxv1.FileSet) error
 
 // Probe implements drivers.Driver. sd-server starts without a model.
 func (d *Driver) Probe(ctx context.Context) (drivers.DriverInfo, error) {
-	info := drivers.DriverInfo{Name: Name, Capabilities: []string{string(catalog.CapImageGen), string(catalog.CapImageEdit)}}
+	info := drivers.DriverInfo{Name: Name, Capabilities: []string{string(catalog.CapImageGen), string(catalog.CapImageEdit),
+		string(catalog.CapImageUpscale), string(catalog.CapImageLayers)}}
 	if err := d.call(ctx, http.MethodGet, "/sdcpp/v1/models/status", nil, nil); err != nil {
 		info.Message = "sd-server unreachable: " + err.Error()
 		if strings.Contains(err.Error(), "origin is not allowed") {

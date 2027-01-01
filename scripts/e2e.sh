@@ -184,8 +184,8 @@ WHISPER_THREADS=${WHISPER_THREADS:-2}
 ENV
 WANT_DRIVERS='["ollama","whispercpp"]'
 if [[ "$IMAGES" == 1 ]]; then
-	WANT_DRIVERS='["ollama","sdcpp","whispercpp"]'
-	printf 'COMPOSE_PROFILES=images\nMODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp\n' >>"$WORK/.env"
+	WANT_DRIVERS='["ollama","rembg","sdcpp","whispercpp"]'
+	printf 'COMPOSE_PROFILES=images,cutout\nMODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp,rembg\n' >>"$WORK/.env"
 fi
 chmod 600 "$WORK/.env"
 # compose needs the env file even for "down": remove a previous run of this project.
@@ -237,7 +237,8 @@ node_online() { mgmt GET /api/v1/nodes && [[ "$STATUS" == 200 ]] && jq -e '[.nod
 wait_for "node online" 180 node_online
 NODE_ID=$(jbody '.nodes[0].id')
 check "node is named local-node" jq -e '.nodes[0].name == "local-node"' "$WORK/body"
-check "node reports its drivers healthy" jq -e --argjson want "$WANT_DRIVERS" '[.nodes[0].drivers[] | select(.healthy) | .name] | sort == $want' "$WORK/body"
+drivers_healthy() { mgmt GET /api/v1/nodes && jq -e --argjson want "$WANT_DRIVERS" '[.nodes[0].drivers[] | select(.healthy) | .name] | sort == $want' "$WORK/body"; }
+wait_for "all drivers healthy" 180 drivers_healthy # rembg needs half a minute to start
 mgmt GET /api/v1/enroll-tokens
 check "bootstrap token consumed" jq -e '[.enroll_tokens[] | select(.bootstrap and .used_at != null)] | length == 1' "$WORK/body"
 
@@ -629,7 +630,7 @@ if [[ "$IMAGES" == 1 ]]; then
 	keyreq "$KEY" POST /v1/images/generations '{"model":"flux2-klein-4b","prompt":"a red apple on a white table, photo","size":"256x256","seed":1}'
 	expect "image generation (OpenAI API)" 200
 	jbody '.data[0].b64_json' | base64 -d >"$WORK/apple.png"
-	check "image is a PNG of 256x256" bash -c "head -c 24 '$WORK/apple.png' | xxd -p | tr -d '\n' | grep -q '^89504e470d0a1a0a.*0000010000000100$'"
+	check "image is a PNG of 256x256" bash -c "head -c 24 '$WORK/apple.png' | od -An -v -tx1 | tr -d ' \n' | grep -q '^89504e470d0a1a0a.*0000010000000100$'"
 
 	# Edit as a background job.
 	STATUS=$(curl -sS -o "$WORK/body" -w '%{http_code}' "$BASE/api/v1/models/flux2-klein-4b/images/edit" -H "Authorization: Bearer $KEY" \
@@ -643,10 +644,31 @@ if [[ "$IMAGES" == 1 ]]; then
 	}
 	wait_for "image edit done" 900 job_done
 	jbody '.result.images[0].b64_json' | base64 -d >"$WORK/apple-green.png"
-	check "edited image is a PNG" bash -c "head -c 8 '$WORK/apple-green.png' | xxd -p | grep -qx 89504e470d0a1a0a"
+	check "edited image is a PNG" bash -c "head -c 8 '$WORK/apple-green.png' | od -An -v -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a"
 	keyreq "$KEY" DELETE "/api/v1/jobs/$JOB"
 	expect "delete the job" 204
+
+	# Enlarge the apple and cut it out (small models).
+	declare -A IMG_TOOL=([real-esrgan-x4plus]=upscale [isnet]=cutout)
+	for t in "${!IMG_TOOL[@]}"; do
+		mgmt POST /api/v1/deployments "{\"template_id\":\"$t\"}"
+		expect "deploy $t" 201
+		DEP[$t]=$(jbody .id)
+	done
+	for t in "${!IMG_TOOL[@]}"; do
+		wait_for "$t ready" 900 dep_ready "${DEP[$t]}"
+		STATUS=$(curl -sS -o "$WORK/body" -w '%{http_code}' "$BASE/api/v1/models/$t/images/${IMG_TOOL[$t]}" -H "Authorization: Bearer $KEY" -F "image=@$WORK/apple.png")
+		expect "$t: ${IMG_TOOL[$t]}" 200
+		jbody '.images[0].b64_json' | base64 -d >"$WORK/apple-${IMG_TOOL[$t]}.png"
+	done
+	# PNG header: width and height (4 bytes each), bit depth 8, colour type 6 = with alpha.
+	check "enlarged image has 1024x1024 pixels" bash -c "head -c 24 '$WORK/apple-upscale.png' | od -An -v -tx1 | tr -d ' \n' | grep -q '0000040000000400$'"
+	check "cut-out has 256x256 pixels and transparency" bash -c "head -c 26 '$WORK/apple-cutout.png' | od -An -v -tx1 | tr -d ' \n' | grep -q '00000100000001000806$'"
 	if [[ "$KEEP" != 1 ]]; then
+		for t in "${!IMG_TOOL[@]}"; do
+			mgmt DELETE "/api/v1/deployments/${DEP[$t]}"
+			wait_for "$t removed" 120 gone "${DEP[$t]}"
+		done
 		mgmt DELETE "/api/v1/deployments/$IMG_DEP"
 		wait_for "flux2-klein-4b removed" 120 gone "$IMG_DEP"
 		check "image model files deleted" bash -c "! ${DOCKER:-docker} compose -p $PROJECT -f $ROOT/docker-compose.yml --env-file $WORK/.env exec -T sdcpp find /models/sdcpp -type f | grep -q ."

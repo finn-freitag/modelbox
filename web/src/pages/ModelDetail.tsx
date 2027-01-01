@@ -70,7 +70,7 @@ export function ModelDetailPage() {
         ]}
       />
       <div role="tabpanel">
-        {tab === 'playground' && <Playground model={m} />}
+        {tab === 'playground' && <Playground key={m.slug} model={m} />}
         {tab === 'api' && <ApiDocs m={m} />}
         {tab === 'options' && <OptionsTable m={m} />}
         {tab === 'mcp' && <McpDocs m={m} />}

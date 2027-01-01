@@ -1,5 +1,17 @@
 // Helpers of the image playground (the pure ones are unit tested).
-import type { ImageJob } from '../api/types'
+import type { Capability, ImageJob, ImageOperation } from '../api/types'
+
+/** The image modes of the playground, in the order they are offered. */
+export const IMAGE_MODES = ['image-gen', 'image-edit', 'image-upscale', 'image-cutout', 'image-layers'] as const satisfies Capability[]
+export type ImageMode = (typeof IMAGE_MODES)[number]
+
+export const MODE_INFO: Record<ImageMode, { label: string; operation: ImageOperation; button: string; pick?: string; next?: string }> = {
+  'image-gen': { label: 'Create', operation: 'generate', button: 'Create image' },
+  'image-edit': { label: 'Edit', operation: 'edit', button: 'Change image', pick: 'Choose the image to change', next: 'Edit' },
+  'image-upscale': { label: 'Upscale', operation: 'upscale', button: 'Enlarge image', pick: 'Choose the image to enlarge', next: 'Enlarge' },
+  'image-cutout': { label: 'Cut out', operation: 'cutout', button: 'Remove background', pick: 'Choose the image to cut out', next: 'Remove the background' },
+  'image-layers': { label: 'Layers', operation: 'layers', button: 'Split into layers', pick: 'Choose the image to take apart', next: 'Split into layers' },
+}
 
 /** Limits of the API: decoded size and upload size of one image. */
 export const MAX_PIXELS = 16_000_000
@@ -30,6 +42,10 @@ const STAGES: Record<string, string> = {
   vae_encode: 'Reading the image',
   sampling: 'Drawing',
   vae_decode: 'Finishing',
+  preparing: 'Preparing',
+  processing: 'Working on the image',
+  executing: 'Working on the image',
+  tiling: 'Working on the image',
 }
 
 /** What a job is doing, for the progress line. */
@@ -38,14 +54,15 @@ export function jobText(j: Pick<ImageJob, 'status' | 'progress'>): string {
   const p = j.progress
   if (!p?.stage) return 'Starting…'
   const name = STAGES[p.stage] ?? p.stage.charAt(0).toUpperCase() + p.stage.slice(1).replaceAll('_', ' ')
-  const steps = p.stage === 'sampling' && p.total ? ` (step ${p.completed ?? 0} of ${p.total})` : ''
+  const unit = { sampling: 'step', tiling: 'part' }[p.stage]
+  const steps = unit && p.total ? ` (${unit} ${p.completed ?? 0} of ${p.total})` : ''
   return `${name}${steps}…`
 }
 
 /** File name for a downloaded result. */
-export function resultName(slug: string, seed: number, i: number, mediaType: string): string {
+export function resultName(slug: string, seed: number | undefined, i: number, mediaType: string): string {
   const ext = mediaType === 'image/jpeg' ? 'jpg' : (mediaType.split('/')[1] ?? 'png')
-  return `${slug}-${seed}${i > 0 ? `-${i + 1}` : ''}.${ext}`
+  return `${slug}${seed === undefined ? '' : `-${seed}`}${i > 0 ? `-${i + 1}` : ''}.${ext}`
 }
 
 const toBlob = (c: HTMLCanvasElement, type: string, quality?: number) =>
@@ -59,9 +76,8 @@ export interface LoadedImage {
 }
 
 /**
- * Reads an image file as the API needs it: upright (camera orientation is
- * applied here, the API ignores it) and within the limits. The caller must
- * revoke url.
+ * Reads an image file as the API needs it: upright and within the limits.
+ * The caller must revoke url.
  */
 export async function loadImage(file: Blob): Promise<LoadedImage> {
   let bmp: ImageBitmap
@@ -76,7 +92,7 @@ export async function loadImage(file: Blob): Promise<LoadedImage> {
   c.height = h
   c.getContext('2d')!.drawImage(bmp, 0, 0, w, h)
   bmp.close()
-  let blob = await toBlob(c, file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.95)
+  let blob = await toBlob(c, file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.95)
   if (blob.size > MAX_IMAGE_BYTES) blob = await toBlob(c, 'image/jpeg', 0.9)
   return { blob, url: URL.createObjectURL(blob), width: w, height: h }
 }

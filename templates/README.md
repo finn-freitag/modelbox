@@ -17,8 +17,8 @@ description: >-                     # one honest paragraph: what it is good (and
   ...
 license: Apache-2.0                 # SPDX id where one exists; otherwise the model license name (Gemma, Llama-3.2-Community)
 license_url: https://...            # the official license text or the model card that declares it
-capabilities: [chat, vision, tools] # chat | completion | vision | embeddings | ocr | stt | tools | image-gen | image-edit
-driver: ollama                      # ollama | whispercpp | sdcpp
+capabilities: [chat, vision, tools] # chat | completion | vision | embeddings | ocr | stt | tools | image-gen | image-edit | image-upscale | image-cutout | image-layers
+driver: ollama                      # ollama | whispercpp | sdcpp | rembg
 model_ref: { name: "gemma4:e4b", digest: "sha256:..." }
 requirements: { ram: 8G, disk: 7G, vram: 0, prefers_gpu: true }
 defaults: { num_ctx: 8192, temperature: 1.0, keep_alive: 30m }   # driver option names
@@ -38,7 +38,11 @@ system_prompt: ""                   # optional fixed prompt (used by the OCR tem
 - **sdcpp**: `recipe` is the name of a recipe built into stable-diffusion.cpp (`GET /sdcpp/v1/recipes` of a running
   `sd-server`); `files` lists its parts, each with `role` (the recipe's slot), `url` (pinned commit, as above),
   `sha256`, `filename` and `size` in bytes. Only `.gguf` and `.safetensors`. Use the **same file and filename** for a part
-  that several templates need (text encoder, VAE): nodes then store it once.
+  that several templates need (text encoder, VAE): nodes then store it once. Two recipes are modelbox's own:
+  `upscale-esrgan` (role `upscaler`) and `upscale-kandinsky-flash` (roles `diffusion_model`, `vae`).
+- **rembg**: `url` and `sha256` as for whisper.cpp, an `.onnx` file. `filename` must be `<model>.onnx` with the name of a
+  rembg model, because rembg prepares the image depending on it: `isnet-general-use`, `birefnet-general`,
+  `birefnet-general-lite`, `birefnet-portrait`, `silueta`, `u2net` or `u2netp`.
 
 Only `https://` URLs on `huggingface.co` and `registry.ollama.ai` are accepted for model downloads.
 
@@ -130,6 +134,12 @@ the file.
 - [ ] The license of **every** part: quantised re-uploads are sometimes tagged with a more permissive license than the
   original. Check the original model card.
 - [ ] Generate (and edit) one image with it.
+
+**Background removal (rembg)**
+
+- [ ] sha256, size, commit and license as above.
+- [ ] Cut out at least **two** pictures in a row with the container of `docker-compose.yml` and take `ram` from the peak:
+  ONNX models need far more memory while they work than their file size suggests (BiRefNet lite: 0.2 GB file, 7 GB).
 
 **All templates**
 

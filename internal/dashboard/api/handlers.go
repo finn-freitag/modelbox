@@ -17,6 +17,7 @@ import (
 	"github.com/finn-freitag/modelbox/internal/dashboard/httpx"
 	"github.com/finn-freitag/modelbox/internal/dashboard/store"
 	"github.com/finn-freitag/modelbox/internal/dashboard/version"
+	"github.com/finn-freitag/modelbox/internal/imageapi"
 	"github.com/finn-freitag/modelbox/internal/pki"
 )
 
@@ -80,6 +81,9 @@ func (a *API) registerRoutes() {
 	a.handle("POST", "/api/v1/models/{slug}/transcribe", a.native(gw.NativeTranscribe))
 	a.handle("POST", "/api/v1/models/{slug}/images/generate", a.native(gw.NativeImageGenerate))
 	a.handle("POST", "/api/v1/models/{slug}/images/edit", a.native(gw.NativeImageEdit))
+	a.handle("POST", "/api/v1/models/{slug}/images/upscale", a.native(gw.NativeImageTool(imageapi.OpUpscale)))
+	a.handle("POST", "/api/v1/models/{slug}/images/cutout", a.native(gw.NativeImageTool(imageapi.OpCutout)))
+	a.handle("POST", "/api/v1/models/{slug}/images/layers", a.native(gw.NativeImageTool(imageapi.OpLayers)))
 	a.handle("GET", "/api/v1/jobs/{id}", a.native(func(w http.ResponseWriter, r *http.Request, p *authz.Principal, _ *int) { gw.GetJob(w, r, p) }))
 	a.handle("DELETE", "/api/v1/jobs/{id}", a.native(func(w http.ResponseWriter, r *http.Request, p *authz.Principal, _ *int) { gw.DeleteJob(w, r, p) }))
 
@@ -507,6 +511,7 @@ func (a *API) template(w http.ResponseWriter, r *http.Request, ac core.Actor) er
 	if err != nil {
 		return err
 	}
+	catalog.TrimSchema(t.Driver, t.Capabilities, sch)
 	b, _ := json.Marshal(t)
 	var out map[string]any
 	_ = json.Unmarshal(b, &out)

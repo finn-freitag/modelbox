@@ -6,7 +6,7 @@
 # GPU overlays: add -f docker-compose.nvidia.yml / .amd.yml / .intel.yml.
 #
 # Networks:
-#   drivers        internal (no internet): node <-> ollama / whisper / sdcpp. Drivers publish no ports.
+#   drivers        internal (no internet): node <-> ollama / whisper / sdcpp / rembg. Drivers publish no ports.
 #   ollama-egress  Ollama only, for model pulls from registry.ollama.ai / hf.co. Trade-off: the
 #                  Ollama process can reach the internet; it is never reachable from outside and
 #                  only the agent can trigger pulls (management endpoints are not proxied).
@@ -41,6 +41,7 @@ services:
       - node-data:/data
       - whisper-models:/models/whisper
       - sdcpp-models:/models/sdcpp
+      - rembg-models:/models/rembg
       # Optional node.yaml instead of / in addition to env (env wins):
       # - ./node.yaml:/etc/modelbox/node.yaml:ro
     ports:
@@ -107,7 +108,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: ${WHISPER_MEM_LIMIT:-2g}
 
-  # Image generation and editing (stable-diffusion.cpp), off by default because it needs
+  # Image generation, editing and upscaling (stable-diffusion.cpp), off by default because it needs
   # 8 GB of RAM or more. To enable it, set in .env:
   #   COMPOSE_PROFILES=images
   #   MODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp
@@ -133,6 +134,45 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: ${SDCPP_MEM_LIMIT:-8g}
 
+  # Background removal (rembg), off by default. Runs on the CPU: IS-Net needs
+  # 2 GB of RAM, the BiRefNet models 8 to 9 GB while they work on a picture.
+  # To enable it, add "cutout" to COMPOSE_PROFILES and "rembg" to MODELBOX_NODE_DRIVERS.
+  rembg:
+    profiles: [cutout]
+    image: danielgatis/rembg:2.0.100@sha256:88cc72c0a052b486076f90673987cba2b2e70f717597ec89d6a2e913b67350b7
+    restart: unless-stopped
+    user: "10001:10001"
+    # Starts `rembg s` with onnxruntime's memory arena and pattern turned off. With them a
+    # BiRefNet model keeps 8 GB after the first picture and needs even more for the second;
+    # without them it gives the memory back and is as fast.
+    entrypoint:
+      - python3
+      - -c
+      - |
+        import onnxruntime as ort
+        class Options(ort.SessionOptions):
+            def __init__(self):
+                super().__init__()
+                self.enable_cpu_mem_arena = self.enable_mem_pattern = False
+        ort.SessionOptions = Options
+        from rembg.cli import main
+        main()
+    # --max-sessions 1: rembg never unloads a model, so keep only the last one.
+    command: ["s", "--host", "0.0.0.0", "--port", "7000", "--no-ui", "--max-sessions", "1"]
+    environment:
+      U2NET_HOME: /models/rembg   # the agent puts the models here; rembg itself has no internet access
+      HOME: /tmp
+      NUMBA_CACHE_DIR: /tmp/numba
+      OMP_NUM_THREADS: ${REMBG_THREADS:-4}
+    volumes:
+      - rembg-models:/models/rembg:ro
+    tmpfs: [/tmp]
+    networks: [drivers]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${REMBG_MEM_LIMIT:-9g}
+
 networks:
   drivers:
     internal: true
@@ -144,3 +184,4 @@ volumes:
   ollama-models: {}
   whisper-models: {}
   sdcpp-models: {}
+  rembg-models: {}

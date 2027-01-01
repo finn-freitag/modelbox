@@ -51,7 +51,7 @@ const (
 	PlacementOptions Placement = "options" // ollama "options" object
 	PlacementRequest Placement = "request" // ollama top-level request field
 	PlacementForm    Placement = "form"    // whisper.cpp multipart form field
-	PlacementImage   Placement = "image"   // options of an image job (sdcpp)
+	PlacementImage   Placement = "image"   // options of an image job (sdcpp, rembg)
 )
 
 // Spec describes one adjustable option of a driver.
@@ -92,7 +92,7 @@ var registry = map[string]map[string]Spec{}
 var patterns = map[string]*regexp.Regexp{}
 
 func init() {
-	for driver, list := range map[string][]Spec{DriverOllama: ollamaSpecs, DriverWhisperCPP: whisperSpecs, DriverSDCPP: sdcppSpecs} {
+	for driver, list := range map[string][]Spec{DriverOllama: ollamaSpecs, DriverWhisperCPP: whisperSpecs, DriverSDCPP: sdcppSpecs, DriverRembg: rembgSpecs} {
 		m := make(map[string]Spec, len(list))
 		for _, s := range list {
 			if _, dup := m[s.Name]; dup {

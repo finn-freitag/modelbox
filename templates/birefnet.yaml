@@ -1,0 +1,20 @@
+# Verified 2027-01-01: see templates/README.md for the checklist.
+id: birefnet
+name: "BiRefNet (background removal)"
+vendor: "Zheng Peng et al. (ONNX by onnx-community)"
+description: >-
+  Removes the background of a picture and returns a PNG with transparency, or only the mask. Keeps fine
+  structures such as hair, fur and thin edges. Finds the main subject by itself; it cannot be told what
+  to cut out. Takes about 20 seconds on a small CPU server, and much memory while it
+  works.
+license: MIT
+license_url: https://huggingface.co/ZhengPeng7/BiRefNet
+capabilities: [image-cutout]
+driver: rembg
+# download size: 972666916 bytes
+model_ref:
+  url: https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/534d3c82d3bb8b2f0867db6dfbc3a525b8e42f67/onnx/model.onnx
+  sha256: "58f621f00f5d756097615970a88a791584600dcf7c45b18a0a6267535a1ebd3c"
+  filename: birefnet-general.onnx
+requirements: { ram: 9G, disk: 1G }
+tags: [image, cpu-ok, recommended]

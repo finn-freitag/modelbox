@@ -26,7 +26,7 @@ func TestSpecsWellFormed(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(Drivers(), []string{DriverOllama, DriverSDCPP, DriverWhisperCPP}) {
+	if !reflect.DeepEqual(Drivers(), []string{DriverOllama, DriverRembg, DriverSDCPP, DriverWhisperCPP}) {
 		t.Errorf("Drivers() = %v", Drivers())
 	}
 	if _, ok := Lookup(DriverOllama, "num_ctx"); !ok {
