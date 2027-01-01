@@ -57,12 +57,12 @@ func (g *Gateway) Chat(ctx context.Context, m core.Model, msgs []Message, tools 
 	return res, nil
 }
 
-func (g *Gateway) chatBody(m core.Model, msgs []Message, tools []json.RawMessage, opts options.Values, stream bool) (map[string]any, error) {
+func (g *Gateway) chatBody(m core.Model, msgs []Message, tools []json.RawMessage, opts options.Values, stream bool) (out ollamaRequest, err error) {
 	if err := requireCap(m, "chat", catalog.CapChat, catalog.CapOCR); err != nil {
-		return nil, err
+		return out, err
 	}
 	if len(msgs) == 0 {
-		return nil, apierr.New(apierr.Validation, "messages must not be empty")
+		return out, apierr.New(apierr.Validation, "messages must not be empty")
 	}
 	max := g.Core.Settings().MaxBinaryInputBytes
 	images := false
@@ -70,12 +70,12 @@ func (g *Gateway) chatBody(m core.Model, msgs []Message, tools []json.RawMessage
 		switch msgs[i].Role {
 		case "system", "user", "assistant", "tool":
 		default:
-			return nil, apierr.New(apierr.Validation, "messages[%d]: unsupported role %q", i, msgs[i].Role)
+			return out, apierr.New(apierr.Validation, "messages[%d]: unsupported role %q", i, msgs[i].Role)
 		}
 		for j, img := range msgs[i].Images {
 			b, err := decodeImageData(img, max)
 			if err != nil {
-				return nil, err
+				return out, err
 			}
 			msgs[i].Images[j] = b
 			images = true
@@ -88,30 +88,30 @@ func (g *Gateway) chatBody(m core.Model, msgs []Message, tools []json.RawMessage
 	}
 	if images {
 		if err := requireCap(m, "image input", catalog.CapVision, catalog.CapOCR); err != nil {
-			return nil, err
+			return out, err
 		}
 	}
 	if len(tools) > 0 {
 		if err := requireCap(m, "tools", catalog.CapTools); err != nil {
-			return nil, err
+			return out, err
 		}
 	}
-	placed, err := g.MergeOptions(m, options.ApplyChat, opts)
+	routes, err := g.MergeOptions(m, options.ApplyChat, opts)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	extra := map[string]any{"messages": msgs}
 	if len(tools) > 0 {
 		extra["tools"] = tools
 	}
-	return buildOllamaBody(ollamaName(m.D), stream, placed, extra), g.requireReady(m)
+	return newOllamaRequest(m, stream, routes, extra), g.requireReady(m)
 }
 
 // complete posts a non-streamed request and decodes the single response.
-func (g *Gateway) complete(ctx context.Context, m core.Model, path string, body map[string]any) (*ollamaChunk, error) {
+func (g *Gateway) complete(ctx context.Context, m core.Model, path string, req ollamaRequest) (*ollamaChunk, error) {
 	ctx, cancel := g.withTimeout(ctx)
 	defer cancel()
-	resp, err := g.postJSON(ctx, m, path, body)
+	resp, err := g.postJSON(ctx, m, path, req)
 	if err != nil {
 		return nil, err
 	}
@@ -177,22 +177,52 @@ func (g *Gateway) OCR(ctx context.Context, m core.Model, image, prompt string, o
 
 // Transcribe sends audio to whisper.cpp /inference. It returns the raw body
 // and content type (JSON or text depending on response_format).
-func (g *Gateway) Transcribe(ctx context.Context, m core.Model, filename string, audio io.Reader, opts options.Values) ([]byte, string, error) {
+func (g *Gateway) Transcribe(ctx context.Context, m core.Model, filename string, audio io.ReadSeeker, opts options.Values) ([]byte, string, error) {
 	if err := requireCap(m, "speech-to-text", catalog.CapSTT); err != nil {
 		return nil, "", err
 	}
-	placed, err := g.MergeOptions(m, options.ApplyTranscribe, opts)
+	routes, err := g.MergeOptions(m, options.ApplyTranscribe, opts)
 	if err != nil {
 		return nil, "", err
 	}
 	if err := g.requireReady(m); err != nil {
 		return nil, "", err
 	}
+	ctx, cancel := g.withTimeout(ctx)
+	defer cancel()
+	resp, err := g.post(ctx, m, "/inference", routes, func(rt route) (io.ReadCloser, string, error) {
+		if _, err := audio.Seek(0, io.SeekStart); err != nil {
+			return nil, "", err
+		}
+		b := newTranscribeBody(filename, audio, rt.placed[options.PlacementForm])
+		return b, b.contentType, nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, "", apierr.New(apierr.UpstreamError, "reading transcription failed")
+	}
+	return b, transcriptContentType(resp.Header.Get("Content-Type")), nil
+}
+
+// transcribeBody streams a multipart transcription request.
+type transcribeBody struct {
+	*io.PipeReader
+	contentType string
+	done        chan struct{}
+}
+
+func newTranscribeBody(filename string, audio io.Reader, form options.Values) *transcribeBody {
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
+	b := &transcribeBody{PipeReader: pr, contentType: mw.FormDataContentType(), done: make(chan struct{})}
 	go func() {
+		defer close(b.done)
 		err := func() error {
-			for k, v := range placed[options.PlacementForm] {
+			for k, v := range form {
 				if err := mw.WriteField(k, options.FormatValue(v)); err != nil {
 					return err
 				}
@@ -211,19 +241,15 @@ func (g *Gateway) Transcribe(ctx context.Context, m core.Model, filename string,
 		}()
 		pw.CloseWithError(err)
 	}()
-	ctx, cancel := g.withTimeout(ctx)
-	defer cancel()
-	resp, err := g.post(ctx, m, "/inference", mw.FormDataContentType(), pr)
-	pr.Close()
-	if err != nil {
-		return nil, "", err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-	if err != nil {
-		return nil, "", apierr.New(apierr.UpstreamError, "reading transcription failed")
-	}
-	return b, transcriptContentType(resp.Header.Get("Content-Type")), nil
+	return b
+}
+
+// Close stops the writer and waits until it no longer reads the audio (which
+// may be sent again to another node).
+func (b *transcribeBody) Close() error {
+	err := b.PipeReader.Close()
+	<-b.done
+	return err
 }
 
 // transcriptContentType passes on only the content types whisper.cpp
@@ -358,7 +384,7 @@ func (g *Gateway) NativeChat(w http.ResponseWriter, r *http.Request, p *authz.Pr
 	g.nativeStream(w, r, p, m, start, "/api/chat", body, err, true)
 }
 
-func (g *Gateway) nativeStream(w http.ResponseWriter, r *http.Request, p *authz.Principal, m core.Model, start time.Time, path string, body map[string]any, err error, chat bool) {
+func (g *Gateway) nativeStream(w http.ResponseWriter, r *http.Request, p *authz.Principal, m core.Model, start time.Time, path string, req ollamaRequest, err error, chat bool) {
 	if err != nil {
 		g.record(p, m, start, 0, 0, err)
 		httpx.WriteError(w, r, g.Log, err)
@@ -366,7 +392,7 @@ func (g *Gateway) nativeStream(w http.ResponseWriter, r *http.Request, p *authz.
 	}
 	ctx, cancel := g.withTimeout(r.Context())
 	defer cancel()
-	resp, err := g.postJSON(ctx, m, path, body)
+	resp, err := g.postJSON(ctx, m, path, req)
 	if err != nil {
 		g.record(p, m, start, 0, 0, err)
 		httpx.WriteError(w, r, g.Log, err)
@@ -387,9 +413,9 @@ type NativeGenerateRequest struct {
 	Stream  bool           `json:"stream"`
 }
 
-func (g *Gateway) generateBody(m core.Model, req NativeGenerateRequest) (map[string]any, error) {
+func (g *Gateway) generateBody(m core.Model, req NativeGenerateRequest) (out ollamaRequest, err error) {
 	if err := requireCap(m, "text completion", catalog.CapCompletion, catalog.CapChat); err != nil {
-		return nil, err
+		return out, err
 	}
 	max := g.Core.Settings().MaxBinaryInputBytes
 	extra := map[string]any{"prompt": req.Prompt}
@@ -401,23 +427,23 @@ func (g *Gateway) generateBody(m core.Model, req NativeGenerateRequest) (map[str
 	}
 	if len(req.Images) > 0 {
 		if err := requireCap(m, "image input", catalog.CapVision); err != nil {
-			return nil, err
+			return out, err
 		}
 		var imgs []string
 		for _, img := range req.Images {
 			b, err := decodeImageData(img, max)
 			if err != nil {
-				return nil, err
+				return out, err
 			}
 			imgs = append(imgs, b)
 		}
 		extra["images"] = imgs
 	}
-	placed, err := g.MergeOptions(m, options.ApplyGenerate, req.Options)
+	routes, err := g.MergeOptions(m, options.ApplyGenerate, req.Options)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	return buildOllamaBody(ollamaName(m.D), req.Stream, placed, extra), g.requireReady(m)
+	return newOllamaRequest(m, req.Stream, routes, extra), g.requireReady(m)
 }
 
 // NativeGenerate serves POST /api/v1/models/{slug}/generate.

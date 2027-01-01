@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,17 +74,23 @@ type Core struct {
 	// or it was revoked/deleted (the node client drops cached connections).
 	OnNodeChanged func(nodeID string)
 
-	// LoadStats reports a deployment's requests running on its backend and
-	// waiting in the dashboard queue (set by the gateway; may be nil).
-	LoadStats func(deploymentID string) (inFlight, queued int)
+	// LoadStats reports a deployment's requests running on its backends (per
+	// node id) and waiting in the dashboard queue (set by the gateway; may be
+	// nil).
+	LoadStats func(deploymentID string) (inFlight map[string]int, queued int)
 
-	createMu sync.Mutex // serializes scheduling decisions
+	// createMu serializes scheduling decisions and changes of deployments and
+	// their replicas. Taken before node locks.
+	createMu sync.Mutex
 
 	locksMu   sync.Mutex
 	nodeLocks map[string]*sync.Mutex
 
 	sessMu   sync.Mutex
 	sessions map[string]NodeSession
+
+	loadedMu sync.Mutex
+	loaded   map[string]loadedModels // node id -> models of the last heartbeat
 
 	advMu       sync.Mutex
 	advRejected map[string]string // node id -> last rejected advertise_url (audit once)
@@ -97,7 +104,7 @@ type Core struct {
 // New creates the service and loads settings.
 func New(ctx context.Context, st *store.Store, cat *catalogsvc.Service, ev *events.Broker, ca *pki.CA, cfg *config.Config, log *slog.Logger) (*Core, error) {
 	c := &Core{Store: st, Catalog: cat, Events: ev, CA: ca, Cfg: cfg, Log: log,
-		nodeLocks: map[string]*sync.Mutex{}, sessions: map[string]NodeSession{}, advRejected: map[string]string{}, now: time.Now}
+		nodeLocks: map[string]*sync.Mutex{}, sessions: map[string]NodeSession{}, loaded: map[string]loadedModels{}, advRejected: map[string]string{}, now: time.Now}
 	s, err := st.Q().GetSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -115,6 +122,25 @@ func (c *Core) nodeLock(id string) *sync.Mutex {
 		c.nodeLocks[id] = m
 	}
 	return m
+}
+
+// lockNodes locks several nodes in a fixed order (no deadlocks) and returns
+// the function that unlocks them and the sorted, distinct ids.
+func (c *Core) lockNodes(ids []string) (unlock func(), sorted []string) {
+	sorted = slices.Clone(ids)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	locks := make([]*sync.Mutex, 0, len(sorted))
+	for _, id := range sorted {
+		l := c.nodeLock(id)
+		l.Lock()
+		locks = append(locks, l)
+	}
+	return func() {
+		for _, l := range locks {
+			l.Unlock()
+		}
+	}, sorted
 }
 
 // Online reports whether the node has a control stream.

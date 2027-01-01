@@ -35,7 +35,7 @@ func TestMCP(t *testing.T) {
 	}
 	ap := a.next().GetApply()
 	a.status(d.ID, modelboxv1.DeploymentPhase_DEPLOYMENT_PHASE_READY, ap.Revision)
-	eventually(t, "ready", func() bool { x, _ := e.store.Q().GetDeployment(ctx, d.ID); return x.Phase == "ready" })
+	eventually(t, "ready", func() bool { x, _ := e.store.Q().GetDeployment(ctx, d.ID); return x.Phase() == "ready" })
 
 	admin := e.client()
 	admin.login(adminEmail, adminPassword)

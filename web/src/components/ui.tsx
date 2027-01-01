@@ -316,7 +316,7 @@ const phaseTone: Record<Phase, 'neutral' | 'ok' | 'warn' | 'error' | 'info'> = {
   failed: 'error',
   removing: 'warn',
 }
-const phaseLabel: Record<Phase, string> = { pending: 'pending', pulling: 'downloading', ready: 'ready', failed: 'failed', removing: 'removing' }
+export const phaseLabel: Record<Phase, string> = { pending: 'pending', pulling: 'downloading', ready: 'ready', failed: 'failed', removing: 'removing' }
 
 export function PhaseBadge({ phase }: { phase: Phase }) {
   const busy = phase === 'pending' || phase === 'pulling' || phase === 'removing'

@@ -3,11 +3,52 @@ import { Link } from 'react-router'
 import { Pencil, Rocket, Search, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
 import { qk, useAction, useDeployments } from '../api/hooks'
-import type { Deployment } from '../api/types'
+import type { Deployment, Replica } from '../api/types'
 import { useAuth } from '../auth'
 import { EditDeploymentDialog } from '../components/DeploymentForms'
-import { CapBadges, Confirm, Empty, ErrorBox, PageHead, PhaseBadge, ProgressBar, Segmented, Skeleton, Switch } from '../components/ui'
+import { CapBadges, Confirm, Empty, ErrorBox, PageHead, PhaseBadge, phaseLabel, ProgressBar, Segmented, Skeleton, Switch } from '../components/ui'
 import { formatBytes, formatRelative, percent } from '../lib/format'
+
+/** The nodes of a deployment, preferred first. */
+function replicasOf(d: Deployment): Replica[] {
+  return (
+    d.replicas ?? [{ node_id: d.node_id, node_name: d.node_name ?? '–', node_online: d.node_online !== false, priority: 1, revision: d.revision, status: d.status, in_flight: 0 }]
+  )
+}
+
+/** Node column; with several nodes also priority, state and load of each. */
+function ReplicaList({ d }: { d: Deployment }) {
+  const list = replicasOf(d)
+  const many = list.length > 1
+  return (
+    <ul className="replicas" aria-label={`Nodes of ${d.slug}`}>
+      {list.map((r) => {
+        const s = r.status
+        const total = s.total_bytes ?? 0
+        const state = s.phase === 'pulling' && total > 0 ? `${phaseLabel.pulling} ${Math.round(percent(s.progress_bytes ?? 0, total))}%` : phaseLabel[s.phase]
+        return (
+          <li key={r.node_id}>
+            {many && (
+              <span className="prio" title="Priority: 1 is used first, equal priorities share the load">
+                <span className="sr-only">Priority </span>
+                {r.priority}
+              </span>
+            )}
+            <span className={`node-dot ${r.node_online ? 'on' : 'off'}`} aria-hidden />
+            {r.node_name}
+            {!r.node_online && <span className="sr-only"> (offline)</span>}
+            {many && s.phase !== 'ready' && (
+              <span className="muted small" title={s.message}>
+                {state}
+              </span>
+            )}
+            {many && r.in_flight > 0 && <span className="muted small">{r.in_flight} running</span>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
 
 export function Deployments() {
   const { me, can } = useAuth()
@@ -27,7 +68,7 @@ export function Deployments() {
     const s = q.trim().toLowerCase()
     return (deps.data ?? [])
       .filter((d) => scope === 'all' || d.created_by === me.user.id)
-      .filter((d) => !s || d.slug.includes(s) || d.name.toLowerCase().includes(s) || (d.node_name ?? '').toLowerCase().includes(s))
+      .filter((d) => !s || d.slug.includes(s) || d.name.toLowerCase().includes(s) || replicasOf(d).some((r) => r.node_name.toLowerCase().includes(s)))
       .sort((a, b) => a.slug.localeCompare(b.slug))
   }, [deps.data, q, scope, me.user.id])
 
@@ -81,7 +122,7 @@ export function Deployments() {
                 <tr>
                   <th scope="col">Model</th>
                   <th scope="col">Status</th>
-                  <th scope="col">Node</th>
+                  <th scope="col">Nodes</th>
                   <th scope="col">Access</th>
                   <th scope="col">Created</th>
                   <th scope="col">
@@ -120,9 +161,7 @@ export function Deployments() {
                       )}
                     </td>
                     <td>
-                      <span className={`node-dot ${d.node_online === false ? 'off' : 'on'}`} aria-hidden />
-                      {d.node_name ?? '–'}
-                      {d.node_online === false && <span className="sr-only"> (offline)</span>}
+                      <ReplicaList d={d} />
                     </td>
                     <td className="small">{d.available_to_all ? 'All users' : `${d.grants.length} user${d.grants.length === 1 ? '' : 's'}`}</td>
                     <td className="small">
@@ -170,11 +209,11 @@ export function Deployments() {
           text={
             <div className="stack-sm">
               <p>
-                Clients using <code>{del.slug}</code> will stop working immediately. The model files are deleted from <strong>{del.node_name}</strong> unless another
+                Clients using <code>{del.slug}</code> will stop working immediately. The model files are deleted from <strong>{replicasOf(del).map((r) => r.node_name).join(', ')}</strong> unless another
                 deployment uses them.
               </p>
               {can('deployments.manage_all') && (
-                <Switch checked={force} onChange={setForce} label="Force: drop the deployment now even if the node is offline" showLabel />
+                <Switch checked={force} onChange={setForce} label="Force: drop the deployment now even if a node is offline" showLabel />
               )}
             </div>
           }

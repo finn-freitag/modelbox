@@ -26,7 +26,7 @@ func readyDeployment(t *testing.T, e *env, templateID string) (*agent, *store.De
 	a.status(d.ID, modelboxv1.DeploymentPhase_DEPLOYMENT_PHASE_READY, ap.Revision)
 	eventually(t, "ready", func() bool {
 		x, _ := e.store.Q().GetDeployment(context.Background(), d.ID)
-		return x.Phase == "ready"
+		return x.Phase() == "ready"
 	})
 	return a, d
 }

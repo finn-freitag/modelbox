@@ -560,8 +560,8 @@ func (a *API) createDeployment(w http.ResponseWriter, r *http.Request, ac core.A
 }
 
 func (a *API) planDeployment(w http.ResponseWriter, r *http.Request, ac core.Actor) error {
-	in, err := a.decodeDeploymentInput(w, r)
-	if err != nil {
+	var in core.PlanInput
+	if err := httpx.DecodeJSON(w, r, a.Cfg.MaxBodyBytes, &in, true); err != nil {
 		return err
 	}
 	sel, cands, err := a.Core.PlanDeployment(r.Context(), ac, in)
@@ -641,7 +641,9 @@ func (a *API) listNodes(w http.ResponseWriter, r *http.Request, ac core.Actor) e
 	}
 	byNode := map[string][]*store.Deployment{}
 	for _, d := range all {
-		byNode[d.NodeID] = append(byNode[d.NodeID], d)
+		for _, r := range d.Replicas {
+			byNode[r.NodeID] = append(byNode[r.NodeID], d)
+		}
 	}
 	out := make([]core.NodeView, 0, len(ns))
 	for _, n := range ns {

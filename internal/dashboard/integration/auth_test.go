@@ -133,7 +133,7 @@ func TestHTTPAuthAndAuthz(t *testing.T) {
 	}
 	eventually(t, "ready", func() bool {
 		x, _ := e.store.Q().GetDeployment(ctx, d2.ID)
-		return x.Phase == "ready"
+		return x.Phase() == "ready"
 	})
 	if st, body, _ := user.do("POST", "/api/v1/api-keys", map[string]any{"name": "x", "scopes": []string{"inference"}, "deployment_ids": []string{d2.ID}}); st != 400 {
 		t.Fatalf("key for ungranted deployment: %d %v", st, body)

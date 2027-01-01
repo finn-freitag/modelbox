@@ -114,10 +114,13 @@ export const nodes: Node[] = [
 export const [GPU_NODE, MINI_NODE, NAS_NODE] = nodes
 
 let seq = 0
-function mk(templateId: string, slug: string, node: Node, extra: Partial<Deployment> = {}): Deployment {
+/** on: the nodes, preferred first. */
+function mk(templateId: string, slug: string, on: Node | Node[], extra: Partial<Deployment> = {}): Deployment {
   const t = tpl(templateId)
+  const list = Array.isArray(on) ? on : [on]
+  const node = list[0]
   seq++
-  return {
+  const d: Deployment = {
     id: `9a7e5b10-0000-4000-8000-${String(seq).padStart(12, '0')}`,
     slug,
     name: t.name,
@@ -145,11 +148,13 @@ function mk(templateId: string, slug: string, node: Node, extra: Partial<Deploym
     created_at: ago(86400 * 10),
     ...extra,
   }
+  d.replicas = list.map((n, i) => ({ node_id: n.id, node_name: n.name, node_online: n.online, priority: i + 1, revision: 1, status: { ...d.status }, in_flight: 0 }))
+  return d
 }
 
 export const deployments: Deployment[] = [
   mk('gemma4-e4b', 'gemma4-e4b', GPU_NODE),
-  mk('qwen3-8b', 'office-assistant', GPU_NODE, {
+  mk('qwen3-8b', 'office-assistant', [GPU_NODE, MINI_NODE], {
     name: 'Office assistant',
     defaults: { temperature: 0.4, num_ctx: 16384, keep_alive: '1h' },
     limits: { num_ctx: { max: 32768 }, num_thread: { max: 8 } },

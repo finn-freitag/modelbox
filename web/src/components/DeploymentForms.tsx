@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Loader2, X } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { api, ApiError } from '../api/client'
 import { qk, useDeployments, useUsers } from '../api/hooks'
 import { CAPABILITIES } from '../api/types'
-import type { Capability, CustomModel, Deployment, DeploymentCreate, Driver, TemplateDetail } from '../api/types'
+import type { Capability, CustomModel, Deployment, DeploymentCreate, Driver, PlanCandidate, Replica, TemplateDetail } from '../api/types'
 import { useAuth } from '../auth'
 import { errorMessage, formatBytes, parseBytes, slugify } from '../lib/format'
+import { placementChoices, placementError, placementOf, samePlacement, togglePlacement, toReplicas } from '../lib/replicas'
+import type { Placement } from '../lib/replicas'
 import { buildOptions, cleanLimits, describeSchema, toRaw, validateBound } from '../lib/schemaForm'
 import type { JSONSchema, Limits, OptionField, RawValue } from '../lib/schemaForm'
 import { LimitsEditor, OptionsForm } from './OptionsForm'
@@ -127,6 +129,53 @@ function limitsError(fields: OptionField[], l: Limits): string | undefined {
   return undefined
 }
 
+// ------------------------------------------------------------------ nodes
+
+/** Checkbox list of nodes with a priority for each selected one. */
+function NodePicker({ choices, current = [], value, onChange }: { choices: PlanCandidate[]; current?: Replica[]; value: Placement[]; onChange: (v: Placement[]) => void }) {
+  return (
+    <div className="stack-sm">
+      <ul className="node-picker" aria-label="Nodes">
+        {choices.map((c) => {
+          const sel = value.find((p) => p.node_id === c.node_id)
+          // Nodes that run the model already stay selectable: they need no new capacity.
+          const installed = current.some((r) => r.node_id === c.node_id)
+          return (
+            <li key={c.node_id} className={sel ? 'on' : ''}>
+              <label className="check">
+                <input type="checkbox" checked={!!sel} disabled={!sel && !c.fits && !installed} onChange={() => onChange(togglePlacement(value, c.node_id))} />
+                <span>
+                  <strong>{c.node_name}</strong>
+                  {c.gpu && <span className="tag">GPU</span>}
+                  {installed && <span className="tag">installed</span>}
+                  <span className="muted small node-info">
+                    {c.fits ? `${formatBytes(c.free?.ram_bytes)} RAM, ${formatBytes(c.free?.disk_bytes)} disk free` : `${installed ? '' : 'Does not fit: '}${c.reasons.join('; ')}`}
+                  </span>
+                </span>
+              </label>
+              {sel && (
+                <label className="priority">
+                  <span className="small">Priority</span>
+                  <input
+                    inputMode="numeric"
+                    aria-label={`Priority of ${c.node_name}`}
+                    value={sel.priority}
+                    onChange={(e) => onChange(value.map((p) => (p === sel ? { ...p, priority: e.target.value } : p)))}
+                  />
+                </label>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      <p className="muted small">
+        Priority 1 is used first. The next number takes over while the nodes before it are busy or offline or, with RAM overcommit, while other models occupy their
+        memory. Nodes with the same priority share the load.
+      </p>
+    </div>
+  )
+}
+
 // ------------------------------------------------------------------ deploy
 
 type DeployTab = 'basics' | 'defaults' | 'limits' | 'access'
@@ -144,7 +193,8 @@ export function DeployDialog({ template, onClose }: { template?: TemplateDetail;
   const [name, setName] = useState(template?.name ?? '')
   const [slug, setSlug] = useState(template?.id ?? '')
   const [slugTouched, setSlugTouched] = useState(false)
-  const [nodeId, setNodeId] = useState('')
+  const [auto, setAuto] = useState(true)
+  const [placement, setPlacement] = useState<Placement[]>([])
   const [all, setAll] = useState(true)
   const [grants, setGrants] = useState<string[]>([])
   const [limits, setLimits] = useState<Limits>({})
@@ -168,7 +218,7 @@ export function DeployDialog({ template, onClose }: { template?: TemplateDetail;
     ...(template ? { template_id: template.id } : { custom: custom.value }),
     slug,
     name: name.trim() || undefined,
-    node_id: nodeId || undefined,
+    replicas: auto ? undefined : toReplicas(placement),
     defaults: defaults.values,
     limits: cleanLimits(limits),
     available_to_all: all,
@@ -186,7 +236,7 @@ export function DeployDialog({ template, onClose }: { template?: TemplateDetail;
 
   const slugError = !DEPLOY_SLUG_RE.test(slug) ? '2–63 characters: a-z, 0-9, dots and dashes; must start with a letter or digit' : taken.has(slug) ? 'Already in use' : serverErr?.fields?.slug
   const limErr = limitsError(defaults.fields, limits)
-  const problem = slugError || defaults.error || limErr || (!template && custom.error) || (!all && grants.length === 0 ? 'Select at least one user or allow all users' : undefined)
+  const problem = slugError || (!auto && placementError(placement)) || defaults.error || limErr || (!template && custom.error) || (!all && grants.length === 0 ? 'Select at least one user or allow all users' : undefined)
 
   const submit = async () => {
     if (problem) {
@@ -200,7 +250,8 @@ export function DeployDialog({ template, onClose }: { template?: TemplateDetail;
       qc.invalidateQueries({ queryKey: qk.deployments })
       qc.invalidateQueries({ queryKey: qk.models })
       qc.invalidateQueries({ queryKey: qk.catalog })
-      toast(`Deploying ${d.slug} on ${d.node_name ?? 'a node'} — download started`)
+      const count = d.replicas?.length ?? 1
+      toast(`Deploying ${d.slug} on ${count > 1 ? `${count} nodes` : (d.node_name ?? 'a node')} — download started`)
       onClose()
       navigate('/deployments')
     } catch (e) {
@@ -278,31 +329,38 @@ export function DeployDialog({ template, onClose }: { template?: TemplateDetail;
                 />
               </Field>
             </div>
-            <Field label="Node" hint={plan.isError ? errorMessage(plan.error) : 'Auto lets the scheduler pick the best node with enough free budget.'}>
-              <select value={nodeId} onChange={(e) => setNodeId(e.target.value)}>
-                <option value="">Auto{selected ? ` (${selected.node_name})` : plan.data && !plan.data.selected_node_id ? ' — no node fits' : ''}</option>
-                {candidates.map((c) => (
-                  <option key={c.node_id} value={c.node_id} disabled={!c.fits}>
-                    {c.node_name}
-                    {c.gpu ? ' · GPU' : ''}
-                    {c.free?.ram_bytes !== undefined ? ` · ${formatBytes(c.free.ram_bytes)} RAM free` : ''}
-                    {!c.fits ? ' — does not fit' : ''}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {plan.isFetching && <p className="muted small">Checking nodes…</p>}
-            {candidates.length > 0 && (
-              <ul className="plan-list" aria-label="Placement check">
-                {candidates.map((c) => (
-                  <li key={c.node_id} className={c.fits ? 'fits' : 'nofit'}>
-                    {c.fits ? <Check size={14} aria-label="fits" /> : <X size={14} aria-label="does not fit" />}
-                    <strong>{c.node_name}</strong>
-                    <span className="muted small">{c.fits ? `${formatBytes(c.free?.ram_bytes)} RAM, ${formatBytes(c.free?.disk_bytes)} disk free` : c.reasons.join('; ')}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <div className="field">
+              <span className="field-label">Nodes</span>
+              <Segmented
+                label="Nodes"
+                value={auto ? 'auto' : 'choose'}
+                onChange={(v) => {
+                  setAuto(v === 'auto')
+                  if (v === 'choose' && placement.length === 0 && selected) setPlacement(togglePlacement([], selected.node_id))
+                }}
+                options={[
+                  { id: 'auto', label: 'Automatic' },
+                  { id: 'choose', label: 'Choose nodes' },
+                ]}
+              />
+              {plan.isError ? (
+                <span className="field-error">{errorMessage(plan.error)}</span>
+              ) : plan.isFetching && candidates.length === 0 ? (
+                <span className="field-hint">Checking nodes…</span>
+              ) : (
+                auto &&
+                plan.data && (
+                  <span className={selected ? 'field-hint' : 'field-error'}>
+                    {selected
+                      ? `The scheduler picks the best node with enough free budget: currently ${selected.node_name}.`
+                      : candidates.length > 0
+                        ? 'No node fits this model. Choose nodes to see why.'
+                        : 'There are no nodes yet.'}
+                  </span>
+                )
+              )}
+            </div>
+            {!auto && candidates.length > 0 && <NodePicker choices={candidates} value={placement} onChange={setPlacement} />}
             {template && (
               <p className="muted small">
                 Needs {formatBytes(template.requirements.ram_bytes)} RAM and {formatBytes(template.requirements.disk_bytes)} disk
@@ -434,7 +492,7 @@ function CustomModelFields({ st, allowed }: { st: ReturnType<typeof useCustomMod
 
 // ------------------------------------------------------------------ edit
 
-type EditTab = 'general' | 'defaults' | 'limits' | 'access'
+type EditTab = 'general' | 'nodes' | 'defaults' | 'limits' | 'access'
 
 export function EditDeploymentDialog({ d, onClose }: { d: Deployment; onClose: () => void }) {
   const toast = useToast()
@@ -448,10 +506,15 @@ export function EditDeploymentDialog({ d, onClose }: { d: Deployment; onClose: (
   const [grants, setGrants] = useState<string[]>(d.grants)
   const [limits, setLimits] = useState<Limits>(d.limits ?? {})
   const defaults = useDefaultsState(tpl.data?.options_schema, d.defaults ?? {})
+  const [initialPlacement] = useState(() => placementOf(d))
+  const [placement, setPlacement] = useState(initialPlacement)
+  const moved = !samePlacement(placement, initialPlacement)
+  const removed = (d.replicas ?? []).filter((r) => initialPlacement.some((p) => p.node_id === r.node_id) && !placement.some((p) => p.node_id === r.node_id))
+  const plan = useQuery({ queryKey: ['plan', 'deployment', d.id], queryFn: () => api.planDeployment({ deployment_id: d.id }), enabled: tab === 'nodes', staleTime: 15_000, retry: false })
   const [busy, setBusy] = useState(false)
 
   const slugError = !DEPLOY_SLUG_RE.test(slug) ? 'Invalid slug' : undefined
-  const problem = slugError || defaults.error || limitsError(defaults.fields, limits) || (!all && grants.length === 0 ? 'Select at least one user or allow all users' : undefined)
+  const problem = slugError || (moved && placementError(placement)) || defaults.error || limitsError(defaults.fields, limits) || (!all && grants.length === 0 ? 'Select at least one user or allow all users' : undefined)
 
   const submit = async () => {
     if (problem) return toast(problem, 'error')
@@ -460,6 +523,7 @@ export function EditDeploymentDialog({ d, onClose }: { d: Deployment; onClose: (
       await api.updateDeployment(d.id, {
         name: name.trim() || undefined,
         slug: slug !== d.slug ? slug : undefined,
+        replicas: moved ? toReplicas(placement) : undefined,
         defaults: defaults.values,
         limits: cleanLimits(limits),
         available_to_all: all,
@@ -500,6 +564,7 @@ export function EditDeploymentDialog({ d, onClose }: { d: Deployment; onClose: (
         onChange={setTab}
         tabs={[
           { id: 'general', label: 'General' },
+          { id: 'nodes', label: `Nodes (${placement.length})` },
           { id: 'defaults', label: 'Defaults' },
           { id: 'limits', label: 'Limits' },
           { id: 'access', label: 'Access' },
@@ -516,7 +581,19 @@ export function EditDeploymentDialog({ d, onClose }: { d: Deployment; onClose: (
                 <input className="mono" value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} />
               </Field>
             </div>
-            <p className="muted small">Changing load-time defaults (num_ctx, num_gpu, …) pushes a new revision to the node and reloads the model.</p>
+            <p className="muted small">Changing load-time defaults (num_ctx, num_gpu, …) pushes a new revision to the nodes and reloads the model.</p>
+          </div>
+        )}
+        {tab === 'nodes' && (
+          <div className="stack">
+            {plan.isError && <span className="field-error">{errorMessage(plan.error)}</span>}
+            {plan.isPending && <p className="muted small">Checking nodes…</p>}
+            {!plan.isPending && <NodePicker choices={placementChoices(plan.data?.candidates ?? [], d.replicas)} current={d.replicas} value={placement} onChange={setPlacement} />}
+            {removed.length > 0 && placement.length > 0 && (
+              <div className="alert alert-warn">
+                The model files are deleted from {removed.map((r) => r.node_name).join(', ')} unless another deployment uses them.
+              </div>
+            )}
           </div>
         )}
         {tab === 'defaults' && (tpl.isPending && d.template_id ? <p className="muted">Loading option schema…</p> : <DefaultsEditor st={defaults} />)}

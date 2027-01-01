@@ -16,6 +16,8 @@ your network.
   digests / SHA-256, licenses and resource requirements. Custom Ollama or Hugging Face models optional.
 - **Scheduler with resource limits**: nodes report their hardware; admins set RAM / VRAM / disk / CPU
   budgets; deployments go to a node that fits (GPU preferred where it helps) or are rejected with a reason.
+  Optional RAM overcommit installs more models than fit into memory at once.
+- **One model on several nodes**: with priorities, load sharing and failover behind a single model name.
 - **Multi-user**: roles (user / installer / admin), per-user model grants, scoped API keys with expiry and
   rate limits, usage statistics and an audit log.
 - **Secure by default**: mTLS between dashboard and nodes with a private CA and single-use enrollment
@@ -172,12 +174,19 @@ downloads over its disk budget, and request options are bounded (e.g. `num_threa
 ### 4. Browse the catalog and deploy
 
 **Catalog** lists every template with capabilities, license and requirements. **Deploy** shows which
-nodes fit (and why others do not), lets you choose a slug, node, default options and bounds, and whether
+nodes fit (and why others do not), lets you choose a slug, nodes, default options and bounds, and whether
 the model is available to all users or only to granted users. Options that affect everyone using the
 deployment – context size (`num_ctx`), GPU/CPU/batch settings and `keep_alive` – are set by the deployment
 defaults; callers can only change them per request if you enable **Limits → Per request** for that option
 (e.g. `num_ctx` up to 16384).
 Progress (download, verification, warm-up) is live in **Deployments**.
+
+**Several nodes:** select **Choose nodes** (or later **Deployments → Edit → Nodes**) to install the same model on more
+than one node and give each a priority. Requests use priority 1 first; the next priority takes over while that node is
+busy or offline, and nodes with the same priority share the load. With a **RAM overcommit ratio** above 1
+(**Settings**, or per node under **Limits**; default 1 = off) more models can be installed on a node than fit into its
+RAM at once. If other models occupy the memory of the preferred node, the request also goes to the next priority; only
+if no node has room are idle models unloaded.
 
 ### 5. Create an API key and use the models
 

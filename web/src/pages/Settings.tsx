@@ -121,7 +121,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
         <div className="grid-2">
           <Field
             label="RAM overcommit ratio"
-            hint="Deployments on a node may reserve up to this multiple of its RAM; idle models are unloaded by the driver. Each model must still fit alone. Nodes can override it. 1 = no overcommit."
+            hint="Deployments on a node may reserve up to this multiple of its RAM; idle models are unloaded by the driver. Each model must still fit alone. Models on several nodes fall back to the next priority while other models occupy the memory. Nodes can override it. 1 = no overcommit."
             error={overcommitErr}
           >
             <input value={overcommit} inputMode="decimal" onChange={(e) => setOvercommit(e.target.value)} />

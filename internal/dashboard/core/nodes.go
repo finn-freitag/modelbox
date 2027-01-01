@@ -334,18 +334,20 @@ func (c *Core) NodeConnected(ctx context.Context, nodeID string, h *modelboxv1.H
 	var desired []*modelboxv1.Deployment
 	for _, d := range deps {
 		st := reported[d.ID]
-		if d.Deleting {
+		r := d.Replica(nodeID)
+		if r == nil {
+			continue
+		}
+		if r.Deleting {
 			if st == nil || st.GetPhase() == modelboxv1.DeploymentPhase_DEPLOYMENT_PHASE_REMOVED {
-				if err := q.DeleteDeployment(ctx, d.ID); err == nil {
-					c.publishDeploymentDeleted(d)
-				}
+				c.replicaRemoved(ctx, d, nodeID)
 			}
 			continue
 		}
 		if st != nil {
-			_, _ = q.UpdateDeploymentStatus(ctx, nodeID, d.ID, PhaseName(st.GetPhase()), st.GetProgressBytes(), st.GetTotalBytes(), st.GetMessage(), int64(st.GetRevision()))
+			_, _ = q.UpdateReplicaStatus(ctx, nodeID, d.ID, PhaseName(st.GetPhase()), st.GetProgressBytes(), st.GetTotalBytes(), st.GetMessage(), int64(st.GetRevision()))
 		}
-		desired = append(desired, c.deploymentProto(d, n))
+		desired = append(desired, c.deploymentProto(d, n, r.Revision))
 	}
 	rev := n.Revision
 	if lr := h.GetLastRevision(); lr > uint64(max(rev, 0)) {
@@ -408,13 +410,15 @@ func (c *Core) DeploymentStatus(ctx context.Context, nodeID string, st *modelbox
 		lock.Lock()
 		defer lock.Unlock()
 		d, err := q.GetDeployment(ctx, id)
-		if err != nil || d.NodeID != nodeID {
+		if err != nil {
 			return
 		}
-		if d.Deleting {
-			if err := q.DeleteDeployment(ctx, id); err == nil {
-				c.publishDeploymentDeleted(d)
-			}
+		r := d.Replica(nodeID)
+		if r == nil {
+			return
+		}
+		if r.Deleting {
+			c.replicaRemoved(ctx, d, nodeID)
 			return
 		}
 		// The agent dropped a deployment we still want (e.g. it processed an
@@ -424,15 +428,15 @@ func (c *Core) DeploymentStatus(ctx context.Context, nodeID string, st *modelbox
 			if err != nil {
 				return err
 			}
-			d.Revision = rev
-			return tq.UpdateDeployment(ctx, d)
+			r.Revision = rev
+			return tq.PutReplica(ctx, d.ID, *r)
 		})
 		if err == nil {
-			c.send(nodeID, &modelboxv1.DashboardMessage{Msg: &modelboxv1.DashboardMessage_Apply{Apply: &modelboxv1.Apply{Revision: uint64(d.Revision), Deployment: c.DeploymentProto(ctx, d)}}})
+			c.sendApply(ctx, d, *r)
 		}
 		return
 	}
-	ok, err := q.UpdateDeploymentStatus(ctx, nodeID, id, PhaseName(st.GetPhase()), st.GetProgressBytes(), st.GetTotalBytes(), st.GetMessage(), int64(st.GetRevision()))
+	ok, err := q.UpdateReplicaStatus(ctx, nodeID, id, PhaseName(st.GetPhase()), st.GetProgressBytes(), st.GetTotalBytes(), st.GetMessage(), int64(st.GetRevision()))
 	if err != nil {
 		c.Log.Warn("store deployment status", "deployment", id, "err", err)
 		return
@@ -442,7 +446,7 @@ func (c *Core) DeploymentStatus(ctx context.Context, nodeID string, st *modelbox
 		lock := c.nodeLock(nodeID)
 		lock.Lock()
 		if rev, err := q.BumpNodeRevision(ctx, nodeID); err == nil {
-			c.send(nodeID, &modelboxv1.DashboardMessage{Msg: &modelboxv1.DashboardMessage_Remove{Remove: &modelboxv1.Remove{Revision: uint64(rev), DeploymentId: id}}})
+			c.sendRemove(nodeID, id, rev)
 		}
 		lock.Unlock()
 		return
@@ -477,7 +481,31 @@ func (c *Core) Heartbeat(ctx context.Context, nodeID string, hb *modelboxv1.Hear
 		c.Log.Warn("store heartbeat", "node", nodeID, "err", err)
 		return
 	}
+	c.loadedMu.Lock()
+	c.loaded[nodeID] = loadedModels{at: now, models: loaded}
+	c.loadedMu.Unlock()
 	c.publishNode(ctx, nodeID)
+}
+
+type loadedModels struct {
+	at     time.Time
+	models []store.LoadedModel
+}
+
+// LoadedModels returns the models resident on a node according to its last
+// heartbeat and when that was received. n may be an older snapshot: requests
+// waiting in the queue hold one.
+func (c *Core) LoadedModels(n *store.Node) ([]store.LoadedModel, time.Time) {
+	c.loadedMu.Lock()
+	l, ok := c.loaded[n.ID]
+	c.loadedMu.Unlock()
+	if ok {
+		return l.models, l.at
+	}
+	if n.Usage.UpdatedAt == nil {
+		return nil, time.Time{}
+	}
+	return n.LoadedModels, *n.Usage.UpdatedAt
 }
 
 // Touch records liveness (Pong).
@@ -639,11 +667,14 @@ func (c *Core) RevokeNode(ctx context.Context, a Actor, id string) (*store.Node,
 	return c.Store.Q().GetNode(ctx, id)
 }
 
-// DeleteNode deletes a node (and with force its deployments).
+// DeleteNode deletes a node (and with force its replicas; deployments without
+// another node are deleted with it).
 func (c *Core) DeleteNode(ctx context.Context, a Actor, id string, force bool) error {
 	if !a.P.Can(authz.PermNodesManage) {
 		return forbidden()
 	}
+	c.createMu.Lock()
+	defer c.createMu.Unlock()
 	deps, err := c.Store.Q().ListNodeDeployments(ctx, id)
 	if err != nil {
 		return err
@@ -651,14 +682,31 @@ func (c *Core) DeleteNode(ctx context.Context, a Actor, id string, force bool) e
 	if len(deps) > 0 && !force {
 		return apierr.New(apierr.Conflict, "node still has %d deployment(s); delete them first or use force=true", len(deps))
 	}
-	if err := c.Store.Q().DeleteNode(ctx, id); err != nil {
+	gone := map[string]bool{}
+	err = c.Store.Tx(ctx, func(q *store.Q) error {
+		if err := q.DeleteNode(ctx, id); err != nil {
+			return err
+		}
+		for _, d := range deps {
+			g, err := q.SettleDeployment(ctx, d.ID)
+			if err != nil {
+				return err
+			}
+			gone[d.ID] = g
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	c.disconnect(id)
 	c.nodeChanged(id)
+	c.loadedMu.Lock()
+	delete(c.loaded, id)
+	c.loadedMu.Unlock()
 	c.Audit(ctx, a, "node.delete", "node", id, map[string]any{"force": force, "deployments": len(deps)})
 	for _, d := range deps {
-		c.publishDeploymentDeleted(d)
+		c.publishSettled(ctx, d, gone[d.ID])
 	}
 	c.Events.Publish(events.Event{Type: "node.deleted", Data: map[string]string{"id": id},
 		Visible: func(p *authz.Principal) bool { return p.Can(authz.PermNodesRead) }})

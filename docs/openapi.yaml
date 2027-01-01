@@ -530,8 +530,10 @@ paths:
       summary: Deploy a catalog template or a custom model (installer or admin).
       description: |
         Exactly one of `template_id` and `custom` must be set. Custom models require the setting
-        `allow_custom_models`. Without `node_id` the scheduler picks the node; if no node fits, `409 no_capacity`
-        with the human-readable reasons of every node in `details.reasons`.
+        `allow_custom_models`. `replicas` installs the model on several nodes with priorities, `node_id` is the
+        short form for one node (set at most one of them). Without both the scheduler picks one node. If no node or
+        one of the selected nodes does not fit, `409 no_capacity` with the human-readable reasons in
+        `details.reasons`; nothing is created then.
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
@@ -554,13 +556,17 @@ paths:
       tags: [deployments]
       operationId: planDeployment
       summary: Dry-run placement for a deployment request (installer or admin). Nothing is created.
+      description: |
+        For a new deployment set `template_id` or `custom`. To find more nodes for an existing deployment set only
+        `deployment_id` (creator installer or admin); nodes that have it already are checked without its own
+        reservation. Every node is checked on its own; `replicas` is ignored.
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/DeploymentCreate" }
+            schema: { $ref: "#/components/schemas/PlanRequest" }
       responses:
         "200":
           description: Placement candidates.
@@ -588,11 +594,13 @@ paths:
     patch:
       tags: [deployments]
       operationId: updateDeployment
-      summary: Update slug, name, defaults, limits, visibility or grants (creator installer or admin).
+      summary: Update slug, name, nodes, defaults, limits, visibility or grants (creator installer or admin).
       description: |
         Only present fields change. `defaults` and `limits` replace the previous objects entirely and are validated
         strictly against the driver option schema and the template limits. Changing load-time defaults
-        (num_ctx, num_gpu, ...) pushes a new revision to the node. Deployment-level options (load-time options and
+        (num_ctx, num_gpu, ...) pushes a new revision to the nodes. `replicas` replaces the set of nodes: the model is
+        installed on added nodes (`409 no_capacity` if one does not fit, nothing changes then) and removed from nodes
+        that are not listed. Deployment-level options (load-time options and
         `keep_alive`) can only be changed per request where `limits.<option>.adjustable` is true.
       parameters:
         - $ref: "#/components/parameters/CSRFHeader"
@@ -1922,9 +1930,15 @@ components:
           $ref: "#/components/schemas/Template"
         node_id:
           type: string
-          description: Node UUID; empty string for callers below installer.
-        node_name: { type: string, description: Omitted for callers below installer. }
+          description: UUID of the preferred replica's node; empty string for callers below installer.
+        node_name: { type: string, description: Preferred replica's node. Omitted for callers below installer. }
         node_online: { type: boolean }
+        replicas:
+          type: array
+          description: |
+            All nodes of the deployment by priority, including those the model is being removed from (phase
+            `removing`). Omitted for callers below installer.
+          items: { $ref: "#/components/schemas/Replica" }
         defaults: { $ref: "#/components/schemas/OptionValues" }
         limits: { $ref: "#/components/schemas/OptionLimits" }
         available_to_all: { type: boolean }
@@ -1934,14 +1948,16 @@ components:
           items: { type: string, format: uuid }
         created_by: { type: [string, "null"], format: uuid, description: "null for callers below installer unless they created it." }
         created_by_email: { type: string, description: Omitted for callers below installer. }
-        revision: { type: integer, format: int64 }
-        status: { $ref: "#/components/schemas/DeploymentStatus" }
+        revision: { type: integer, format: int64, description: Of the replica shown in `status`. }
+        status:
+          description: The first ready replica's status, else the preferred replica's.
+          $ref: "#/components/schemas/DeploymentStatus"
         load:
           type: object
           description: |
             Current request load (installers and admins only): `in_flight` requests sent to the backend, `queued`
-            requests waiting on the dashboard for a free slot (slots = node num_parallel + 1, served round robin
-            between API keys / users).
+            requests waiting on the dashboard for a free slot (slots = num_parallel + 1 of every node, served round
+            robin between API keys / users).
           properties:
             in_flight: { type: integer }
             queued: { type: integer }
@@ -1972,6 +1988,40 @@ components:
             disk: { type: [integer, string] }
             prefers_gpu: { type: boolean }
         system_prompt: { type: string, maxLength: 8192 }
+    Replica:
+      type: object
+      description: Placement of a deployment on one node.
+      required: [node_id, node_name, node_online, priority, revision, status, in_flight]
+      properties:
+        node_id: { type: string, format: uuid }
+        node_name: { type: string }
+        node_online: { type: boolean }
+        priority: { type: integer, minimum: 1, maximum: 100, description: 1 = preferred; equal values share the load. }
+        revision: { type: integer, format: int64 }
+        status: { $ref: "#/components/schemas/DeploymentStatus" }
+        in_flight: { type: integer, description: Requests currently sent to this node. }
+    ReplicaInput:
+      type: object
+      required: [node_id]
+      properties:
+        node_id: { type: string, format: uuid }
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 0
+          description: |
+            Order in which requests use the nodes: 1 = preferred, equal values share the load. 0 or absent = position
+            in the list.
+    PlanRequest:
+      description: A new deployment, or `deployment_id` for more nodes of an existing one.
+      anyOf:
+        - $ref: "#/components/schemas/DeploymentCreate"
+        - type: object
+          required: [deployment_id]
+          properties:
+            deployment_id: { type: string, format: uuid }
+            node_id: { type: string, format: uuid, description: Check only this node for the selection. }
     DeploymentCreate:
       type: object
       properties:
@@ -1979,7 +2029,12 @@ components:
         custom: { $ref: "#/components/schemas/CustomModel" }
         slug: { type: string, pattern: "^[a-z0-9][a-z0-9.-]{1,62}$", description: "Default = template id (suffixed `-2`, `-3`... if taken)." }
         name: { type: string, maxLength: 100 }
-        node_id: { type: string, format: uuid, description: Explicit node; otherwise the scheduler decides. }
+        node_id: { type: string, format: uuid, description: One explicit node; exclusive with `replicas`. }
+        replicas:
+          type: array
+          minItems: 1
+          description: Nodes to install the model on. Without `replicas` and `node_id` the scheduler picks one node.
+          items: { $ref: "#/components/schemas/ReplicaInput" }
         defaults: { $ref: "#/components/schemas/OptionValues" }
         limits: { $ref: "#/components/schemas/OptionLimits" }
         available_to_all: { type: boolean, default: false }
@@ -1989,6 +2044,11 @@ components:
     DeploymentUpdate:
       type: object
       properties:
+        replicas:
+          type: array
+          minItems: 1
+          description: Replaces the set of nodes and their priorities.
+          items: { $ref: "#/components/schemas/ReplicaInput" }
         slug: { type: string, pattern: "^[a-z0-9][a-z0-9.-]{1,62}$" }
         name: { type: string, maxLength: 100 }
         defaults: { $ref: "#/components/schemas/OptionValues" }
@@ -2178,7 +2238,8 @@ components:
           description: |
             Ratio of reserved to available RAM the scheduler allows on nodes without an own `ram_overcommit`
             (1 = no overcommit). Useful because the driver unloads idle models (keep_alive, max loaded models); a
-            request for a model that does not fit next to the loaded ones waits until the driver unloaded others.
+            request for a model that does not fit next to the loaded ones goes to the deployment's node with the next
+            priority, or waits until the driver unloaded others if there is none with room.
         max_queue_per_model:
           type: integer
           minimum: 0

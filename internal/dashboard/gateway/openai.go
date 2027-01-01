@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"strings"
@@ -298,19 +299,11 @@ func translateMessages(in []openAIMessage, maxImage int64) ([]ollamaMessage, boo
 	return out, images, nil
 }
 
-// buildOllamaBody assembles an ollama request body.
-func buildOllamaBody(model string, stream bool, placed map[options.Placement]options.Values, extra map[string]any) map[string]any {
-	body := map[string]any{"model": model, "stream": stream}
-	for k, v := range extra {
-		body[k] = v
-	}
-	if o := placed[options.PlacementOptions]; len(o) > 0 {
-		body["options"] = o
-	}
-	for k, v := range placed[options.PlacementRequest] {
-		body[k] = v
-	}
-	return body
+// newOllamaRequest assembles an ollama request.
+func newOllamaRequest(m core.Model, stream bool, routes []route, extra map[string]any) ollamaRequest {
+	body := map[string]any{"model": ollamaName(m.D), "stream": stream}
+	maps.Copy(body, extra)
+	return ollamaRequest{body: body, routes: routes}
 }
 
 func ollamaName(d *store.Deployment) string { return d.Template.ModelRef.Name }
@@ -443,60 +436,60 @@ func (g *Gateway) OpenAIChat(w http.ResponseWriter, r *http.Request, p *authz.Pr
 }
 
 // openAIChatBody validates and translates a chat request.
-func (g *Gateway) openAIChatBody(m core.Model, req *OpenAIChatRequest) (map[string]any, error) {
+func (g *Gateway) openAIChatBody(m core.Model, req *OpenAIChatRequest) (out ollamaRequest, err error) {
 	if err := requireCap(m, "chat", catalog.CapChat); err != nil {
-		return nil, err
+		return out, err
 	}
 	if len(req.Messages) == 0 {
-		return nil, apierr.New(apierr.Validation, "messages must not be empty")
+		return out, apierr.New(apierr.Validation, "messages must not be empty")
 	}
 	if req.N != nil && *req.N != 1 {
-		return nil, apierr.New(apierr.Validation, "n > 1 is not supported")
+		return out, apierr.New(apierr.Validation, "n > 1 is not supported")
 	}
 	if len(req.LogitBias) > 0 && string(req.LogitBias) != "null" && string(req.LogitBias) != "{}" {
-		return nil, apierr.New(apierr.Validation, "logit_bias is not supported")
+		return out, apierr.New(apierr.Validation, "logit_bias is not supported")
 	}
 	msgs, images, err := translateMessages(req.Messages, g.Core.Settings().MaxBinaryInputBytes)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	if images {
 		if err := requireCap(m, "image input", catalog.CapVision); err != nil {
-			return nil, err
+			return out, err
 		}
 	}
 	tools := req.Tools
 	if len(req.ToolChoice) > 0 && string(req.ToolChoice) != "null" {
 		var tc string
 		if json.Unmarshal(req.ToolChoice, &tc) != nil {
-			return nil, apierr.New(apierr.Validation, "tool_choice objects are not supported (use auto or none)")
+			return out, apierr.New(apierr.Validation, "tool_choice objects are not supported (use auto or none)")
 		}
 		switch tc {
 		case "none":
 			tools = nil
 		case "auto":
 		default:
-			return nil, apierr.New(apierr.Validation, "tool_choice %q is not supported (use auto or none)", tc)
+			return out, apierr.New(apierr.Validation, "tool_choice %q is not supported (use auto or none)", tc)
 		}
 	}
 	if len(tools) > 0 {
 		if err := requireCap(m, "tools", catalog.CapTools); err != nil {
-			return nil, err
+			return out, err
 		}
 	}
 	opts, err := req.requestOptions()
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	placed, err := g.MergeOptions(m, options.ApplyChat, opts)
+	routes, err := g.MergeOptions(m, options.ApplyChat, opts)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	extra := map[string]any{"messages": msgs}
 	if len(tools) > 0 {
 		extra["tools"] = tools
 	}
-	return buildOllamaBody(ollamaName(m.D), req.Stream, placed, extra), nil
+	return newOllamaRequest(m, req.Stream, routes, extra), nil
 }
 
 // OpenAICompletionRequest is the accepted subset of /v1/completions.
@@ -544,12 +537,12 @@ func (g *Gateway) OpenAICompletions(w http.ResponseWriter, r *http.Request, p *a
 	cr := OpenAIChatRequest{Temperature: req.Temperature, TopP: req.TopP, MaxTokens: req.MaxTokens, Stop: req.Stop, Seed: req.Seed,
 		PresencePenalty: req.PresencePenalty, FrequencyPenalty: req.FrequencyPenalty, Options: req.Options}
 	opts, err := cr.requestOptions()
-	var placed map[options.Placement]options.Values
+	var routes []route
 	if err == nil {
 		err = requireCap(m, "text completion", catalog.CapCompletion, catalog.CapChat)
 	}
 	if err == nil {
-		placed, err = g.MergeOptions(m, options.ApplyGenerate, opts)
+		routes, err = g.MergeOptions(m, options.ApplyGenerate, opts)
 	}
 	if err == nil {
 		err = g.requireReady(m)
@@ -565,7 +558,7 @@ func (g *Gateway) OpenAICompletions(w http.ResponseWriter, r *http.Request, p *a
 	}
 	ctx, cancel := g.withTimeout(r.Context())
 	defer cancel()
-	resp, err := g.postJSON(ctx, m, "/api/generate", buildOllamaBody(ollamaName(m.D), req.Stream, placed, extra))
+	resp, err := g.postJSON(ctx, m, "/api/generate", newOllamaRequest(m, req.Stream, routes, extra))
 	if err != nil {
 		g.record(p, m, start, 0, 0, err)
 		httpx.WriteOpenAIError(w, r, g.Log, err)
@@ -688,7 +681,7 @@ func (g *Gateway) EmbedTexts(ctx context.Context, m core.Model, in []string, opt
 	if err := requireCap(m, "embeddings", catalog.CapEmbeddings); err != nil {
 		return nil, err
 	}
-	placed, err := g.MergeOptions(m, options.ApplyEmbed, opts)
+	routes, err := g.MergeOptions(m, options.ApplyEmbed, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -697,7 +690,7 @@ func (g *Gateway) EmbedTexts(ctx context.Context, m core.Model, in []string, opt
 	}
 	ctx, cancel := g.withTimeout(ctx)
 	defer cancel()
-	resp, err := g.postJSON(ctx, m, "/api/embed", buildOllamaBody(ollamaName(m.D), false, placed, map[string]any{"input": in}))
+	resp, err := g.postJSON(ctx, m, "/api/embed", newOllamaRequest(m, false, routes, map[string]any{"input": in}))
 	if err != nil {
 		return nil, err
 	}

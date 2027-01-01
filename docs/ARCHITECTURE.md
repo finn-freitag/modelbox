@@ -149,8 +149,17 @@ keep_alive, use_mmap, main_gpu` + `map<string,string> extra` (values via `option
   default 1 = none, max 4). Every single deployment must still fit into the RAM budget alone; VRAM and disk are
   never overcommitted. Rationale: drivers unload idle models (keep_alive, `OLLAMA_MAX_LOADED_MODELS`), so the sum of
   all installed models rarely needs to be resident at once; a request for a model that does not fit next to the
-  loaded ones waits until the driver unloaded others (first-token latency includes the load). The node view reports
+  loaded ones moves to another node of the deployment (§7 "Node selection") or waits until the driver unloaded others
+  (first-token latency includes the load). The node view reports
   `ram_overcommit` and `schedulable_ram_bytes`. `num_ctx` request ceilings use the real RAM budget.
+- **Replicas** (as built): a deployment (one slug, one set of defaults, limits and grants) is installed on one or more
+  nodes, table `deployment_replicas(deployment_id, node_id, priority, revision, deleting, status…)`. Priority 1–100,
+  1 = preferred, equal values share the load. The scheduler picks a node only if none is given (always one);
+  explicitly chosen nodes must all fit. Each replica reserves its resources on its node and has its own desired
+  revision and status, so the node protocol is unchanged (the deployment id is unique per node). A removed replica
+  keeps its row (and reservation) until the node confirms; deleting a node drops its replicas and only deployments
+  without another node. Migration 0004 moved the placement out of `deployments`: older dashboard versions cannot use
+  the database afterwards.
 
 ## 5. Model templates / catalog (internal/catalog, templates/)
 
@@ -257,8 +266,8 @@ Each deployment has a URL-safe unique **slug** (e.g. `gemma4-e4b` or user-chosen
    `/mcp` (aggregate) exposes the same tools with a `model` argument limited to the key's accessible models + a
    `list_models` tool. Auth via bearer API key (`auth.RequireBearerToken`), Origin validation, request size limits.
    Binary input: base64 field with size cap (default 20 MiB) or `url` only if admin enables fetching (default off, SSRF!).
-4. **Request queueing** (as built, `gateway.Queue`): every call to a node waits for one of the deployment's slots =
-   effective `num_parallel` of its node (admin limit, else reported ceiling, else 1; whisper.cpp always 1) + 1 (one
+4. **Request queueing** (as built, `gateway.Queue`): every call to a node waits for one of the deployment's slots on
+   that node = effective `num_parallel` of its node (admin limit, else reported ceiling, else 1; whisper.cpp always 1) + 1 (one
    request queued in the backend so it never idles for a network round trip). Waiting happens on the dashboard,
    not in the backend's FIFO: when a slot frees, the waiter whose caller (API key; user for web sessions) runs
    the fewest requests on that model goes next, then the caller served least recently, then arrival order — a batch
@@ -266,6 +275,16 @@ Each deployment has a URL-safe unique **slug** (e.g. `gemma4-e4b` or user-chosen
    300; the inference timeout still applies) bound the queue, both answer `429` with `Retry-After`. The slot is held
    until the response body is closed. In-memory, single dashboard instance. Deployments report
    `load{in_flight, queued}` to installers and admins.
+   **Node selection** (as built, same place): among the deployment's ready nodes with a free slot a request takes the
+   best state, then the lowest priority number, then the lowest load, then a node that has the model loaded, then the
+   one used least recently. States, best first: (1) can start at once; (2) can start after unloading idle other models;
+   (3) busy with this model, the request is the next one; (4) memory held by other models that process requests;
+   (5) connection lost. Memory is only checked on nodes with an effective RAM overcommit > 1: loaded models (also idle
+   ones, until `keep_alive` expires) + this model against the RAM budget (VRAM for models expected on the GPU) and
+   `max_loaded_models`. Sizes come from the node's heartbeat (15 s), the dashboard's own requests bridge the gap using
+   the template requirements; models used past the dashboard are only seen by heartbeat. It is an estimate: the backend
+   has the last word. If a node turns out to be unreachable, not ready or out of memory before it answered, the request
+   is repeated on the remaining nodes; after the first response byte there is no retry.
 5. Errors: OpenAI-style `{error:{message,type,code}}` on `/v1`; `{error, code}` elsewhere (stable codes, central mapping,
    internal errors hidden + logged with request id). Header `X-Request-Id` on every response.
 
@@ -301,7 +320,7 @@ As built (dashboard: `internal/dashboard/...`, `cmd/modelbox-dashboard`; details
   `can_edit`; plain users get the reduced view). The credential is re-validated on every keep-alive (15 s, without
   extending the session) and the fresh principal is used for visibility; core closes streams on logout, password
   change/reset, role change, user disable/delete and key deletion (`events.Broker.Close`). ≤ 8 streams per user.
-- **Deployment views for plain users** (REST and SSE): no `node_id`/`node_name`, no creator, `grants` only contains the
+- **Deployment views for plain users** (REST and SSE): no `node_id`/`node_name`/`replicas`, no creator, `grants` only contains the
   caller's own id.
 - **Session-only administration**: API keys (even admin `manage` keys) cannot create users, change roles, set
   passwords, re-enable users, change settings, create keys or change passwords (`403`, `details.session_required`).

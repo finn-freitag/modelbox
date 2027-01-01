@@ -7,15 +7,21 @@ import (
 	"time"
 
 	"github.com/finn-freitag/modelbox/internal/dashboard/apierr"
+	"github.com/finn-freitag/modelbox/internal/dashboard/store"
 )
+
+// oneNode is a single target with slots (≥ 2) slots.
+func oneNode(slots int) []Target {
+	return []Target{{Node: &store.Node{ID: "n"}, Priority: 1, Parallel: slots - 1}}
+}
 
 func mustAcquire(t *testing.T, q *Queue, key string, slots int) func() {
 	t.Helper()
-	rel, err := q.Acquire(context.Background(), "d", key, slots, 0, 0)
+	tk, err := q.Acquire(context.Background(), "d", key, oneNode(slots), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rel
+	return tk.Release
 }
 
 // waitQueued waits until n requests are queued.
@@ -32,26 +38,27 @@ func waitQueued(t *testing.T, q *Queue, n int) {
 
 func TestQueueRoundRobin(t *testing.T) {
 	q := NewQueue()
-	// A batch caller holds the only slot and queues three more requests; an
+	// A batch caller holds both slots and queues three more requests; an
 	// interactive caller arrives last but is served right after the running
 	// batch request, then they alternate.
-	relBatch := mustAcquire(t, q, "batch", 1)
+	relBatch, relBatch2 := mustAcquire(t, q, "batch", 2), mustAcquire(t, q, "batch", 2)
 	order := make(chan string, 8)
 	for i, key := range []string{"batch", "batch", "batch", "user"} {
 		go func() {
-			rel, err := q.Acquire(context.Background(), "d", key, 1, 0, 0)
+			tk, err := q.Acquire(context.Background(), "d", key, oneNode(2), 0, 0)
 			if err != nil {
 				order <- "err"
 				return
 			}
 			order <- key
 			time.Sleep(2 * time.Millisecond)
-			rel()
+			tk.Release()
 		}()
 		waitQueued(t, q, i+1)
 	}
 	relBatch()
 	got := []string{<-order, <-order, <-order, <-order}
+	relBatch2()
 	if got[0] != "user" || got[1] != "batch" {
 		t.Fatalf("order %v, want user first", got)
 	}
@@ -74,7 +81,7 @@ func TestQueueFairnessWithParallelSlots(t *testing.T) {
 	got := make(chan string, 4)
 	for i, k := range []string{"batch", "batch", "user"} {
 		go func() {
-			if _, err := q.Acquire(context.Background(), "d", k, 2, 0, 0); err == nil {
+			if _, err := q.Acquire(context.Background(), "d", k, oneNode(2), 0, 0); err == nil {
 				got <- k
 			}
 		}()
@@ -92,21 +99,22 @@ func TestQueueFairnessWithParallelSlots(t *testing.T) {
 
 func TestQueueLimits(t *testing.T) {
 	q := NewQueue()
-	rel := mustAcquire(t, q, "a", 1)
-	go func() { _, _ = q.Acquire(context.Background(), "d", "a", 1, 1, 0) }()
+	rel := mustAcquire(t, q, "a", 2)
+	mustAcquire(t, q, "a", 2)
+	go func() { _, _ = q.Acquire(context.Background(), "d", "a", oneNode(2), 1, 0) }()
 	waitQueued(t, q, 1)
-	_, err := q.Acquire(context.Background(), "d", "b", 1, 1, 0)
+	_, err := q.Acquire(context.Background(), "d", "b", oneNode(2), 1, 0)
 	var ae *apierr.Error
 	if !errors.As(err, &ae) || ae.Code != apierr.RateLimited || ae.RetryAfter == 0 {
 		t.Fatalf("queue full: %v", err)
 	}
-	_, err = q.Acquire(context.Background(), "d", "b", 1, 0, 20*time.Millisecond)
+	_, err = q.Acquire(context.Background(), "d", "b", oneNode(2), 0, 20*time.Millisecond)
 	if !errors.As(err, &ae) || ae.Code != apierr.RateLimited {
 		t.Fatalf("timeout: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
-	go func() { _, err := q.Acquire(ctx, "d", "c", 1, 0, 0); done <- err }()
+	go func() { _, err := q.Acquire(ctx, "d", "c", oneNode(2), 0, 0); done <- err }()
 	waitQueued(t, q, 2)
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
@@ -115,7 +123,7 @@ func TestQueueLimits(t *testing.T) {
 	waitQueued(t, q, 1)
 	rel()
 	waitQueued(t, q, 0)
-	if s := q.Stats("d"); s.InFlight != 1 {
+	if s := q.Stats("d"); s.InFlight != 2 {
 		t.Fatalf("stats %+v", s)
 	}
 }

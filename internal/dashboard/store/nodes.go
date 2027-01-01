@@ -127,7 +127,7 @@ func (q *Q) BumpNodeRevision(ctx context.Context, id string) (int64, error) {
 	return rev, mapErr(q.q.QueryRow(ctx, `UPDATE nodes SET revision = revision + 1 WHERE id = $1 RETURNING revision`, id).Scan(&rev))
 }
 
-// DeleteNode deletes a node (cascades to its deployments).
+// DeleteNode deletes a node (cascades to its replicas; see SettleDeployment).
 func (q *Q) DeleteNode(ctx context.Context, id string) error {
 	return notFoundIfZero(q.q.Exec(ctx, `DELETE FROM nodes WHERE id = $1`, id))
 }

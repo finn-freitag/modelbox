@@ -72,6 +72,21 @@ func ValidateOllamaName(name string) error {
 	return nil
 }
 
+// NormalizeOllamaName returns the canonical short form Ollama uses in
+// /api/tags and /api/ps: lowercase, without "registry.ollama.ai/" and
+// "library/" prefixes, with ":latest" appended when no tag is given. Two names
+// refer to the same model iff their normalized forms are equal.
+func NormalizeOllamaName(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	n = strings.TrimPrefix(n, "registry.ollama.ai/")
+	n = strings.TrimPrefix(n, "library/")
+	slash := strings.LastIndexByte(n, '/')
+	if !strings.Contains(n[slash+1:], ":") {
+		n += ":latest"
+	}
+	return n
+}
+
 // ValidateDownloadURL checks that raw is an https URL on an allowlisted
 // host without credentials, explicit port, query or fragment.
 func ValidateDownloadURL(raw string) error {

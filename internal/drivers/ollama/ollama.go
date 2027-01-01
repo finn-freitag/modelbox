@@ -177,20 +177,9 @@ func (e *apiError) Error() string {
 // Names and digests
 // ---------------------------------------------------------------------------
 
-// NormalizeName returns the canonical short form Ollama uses in /api/tags:
-// lowercase, without "registry.ollama.ai/" and "library/" prefixes, with
-// ":latest" appended when no tag is given. Two names refer to the same
+// NormalizeName is catalog.NormalizeOllamaName: two names refer to the same
 // model iff their normalized forms are equal.
-func NormalizeName(name string) string {
-	n := strings.ToLower(strings.TrimSpace(name))
-	n = strings.TrimPrefix(n, "registry.ollama.ai/")
-	n = strings.TrimPrefix(n, "library/")
-	slash := strings.LastIndexByte(n, '/')
-	if !strings.Contains(n[slash+1:], ":") {
-		n += ":latest"
-	}
-	return n
-}
+func NormalizeName(name string) string { return catalog.NormalizeOllamaName(name) }
 
 // NormalizeDigest returns the lowercase hex part of a digest given as
 // "sha256:<hex>" or bare hex ("" stays "").

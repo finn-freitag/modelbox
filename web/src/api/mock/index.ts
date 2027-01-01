@@ -21,7 +21,10 @@ import type {
   ModelInfo,
   NodeLimits,
   Permission,
+  PlanRequest,
   PlanResponse,
+  Replica,
+  ReplicaInput,
   Role,
   Settings,
   Template,
@@ -78,21 +81,51 @@ export function mockSubscribe(fn: Listener): () => void {
 }
 const emit = (e: LiveEvent) => listeners.forEach((l) => l(e))
 
+/** Derives the summary fields from the replicas, like the dashboard does. */
+function settle(d: Deployment) {
+  const live = (d.replicas ?? []).filter((r) => r.status.phase !== 'removing').sort((a, b) => a.priority - b.priority || a.node_name.localeCompare(b.node_name))
+  d.replicas = [...live, ...(d.replicas ?? []).filter((r) => r.status.phase === 'removing')]
+  const first = d.replicas[0]
+  const shown = live.find((r) => r.status.phase === 'ready') ?? first
+  Object.assign(d, { node_id: first.node_id, node_name: first.node_name, node_online: first.node_online, revision: shown.revision, status: { ...shown.status } })
+}
+function place(d: Deployment, want: ReplicaInput[]) {
+  const put = want.map((w, i): Replica => {
+    const n = byId(nodes, w.node_id, 'node')
+    const old = d.replicas?.find((r) => r.node_id === n.id && r.status.phase !== 'removing')
+    const fresh = { phase: 'pending' as const, progress_bytes: 0, total_bytes: d.requirements.disk_bytes }
+    return { node_id: n.id, node_name: n.name, node_online: n.online, priority: w.priority || i + 1, revision: (old?.revision ?? 0) + 1, status: old?.status ?? fresh, in_flight: 0 }
+  })
+  const gone = (d.replicas ?? []).filter((r) => !put.some((p) => p.node_id === r.node_id))
+  for (const r of gone) r.status = { ...r.status, phase: 'removing' }
+  d.replicas = [...put, ...gone]
+  settle(d)
+}
+
 // Simulated agents: pulls progress every second, heartbeat updates gpu-box.
 setInterval(() => {
   for (const d of [...deployments]) {
-    const s = d.status
-    if (s.phase === 'pending') {
-      d.status = { ...s, phase: 'pulling', progress_bytes: 0 }
-    } else if (s.phase === 'pulling') {
-      const total = s.total_bytes ?? 0
-      const p = Math.min(total, (s.progress_bytes ?? 0) + Math.max(total / 40, 30 * MiB))
-      d.status = { ...s, progress_bytes: p, phase: p >= total ? 'ready' : 'pulling' }
-    } else if (s.phase === 'removing') {
+    let changed = false
+    for (const r of [...(d.replicas ?? [])]) {
+      const s = r.status
+      if (s.phase === 'pending') {
+        r.status = { ...s, phase: 'pulling', progress_bytes: 0 }
+      } else if (s.phase === 'pulling') {
+        const total = s.total_bytes ?? 0
+        const p = Math.min(total, (s.progress_bytes ?? 0) + Math.max(total / 40, 30 * MiB))
+        r.status = { ...s, progress_bytes: p, phase: p >= total ? 'ready' : 'pulling' }
+      } else if (s.phase === 'removing') {
+        d.replicas = d.replicas?.filter((x) => x !== r)
+      } else continue
+      changed = true
+    }
+    if (!changed) continue
+    if (!d.replicas?.length) {
       deployments.splice(deployments.indexOf(d), 1)
       emit({ type: 'deployment.deleted', data: { id: d.id } })
       continue
-    } else continue
+    }
+    settle(d)
     emit({ type: 'deployment', data: structuredClone(d) })
   }
   const n = nodes[0]
@@ -118,7 +151,7 @@ function need(min: Role): User {
 }
 const canUse = (u: User, d: Deployment) => u.role === 'admin' || d.available_to_all || d.grants.includes(u.id)
 const canEdit = (u: User, d: Deployment) => u.role === 'admin' || (u.role === 'installer' && d.created_by === u.id)
-const view = (u: User, d: Deployment): Deployment => ({ ...structuredClone(d), can_edit: canEdit(u, d) })
+const view = (u: User, d: Deployment): Deployment => ({ ...structuredClone(d), ...(u.role === 'user' ? { node_id: '', node_name: undefined, replicas: undefined } : {}), can_edit: canEdit(u, d) })
 
 function modelInfo(d: Deployment): ModelInfo {
   return {
@@ -292,7 +325,8 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
   }
   if (method === 'POST' && path === '/deployments/plan') {
     need('installer')
-    const req = b as DeploymentCreate
+    const req = b as PlanRequest
+    if ('deployment_id' in req) return ok(plan(byId(deployments, req.deployment_id, 'deployment').template!))
     return ok(plan(resolveTemplate(req), req.node_id))
   }
   if (method === 'POST' && path === '/deployments') {
@@ -308,7 +342,7 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
       slug = `${t.id}-${i}`
     }
     const p = plan(t, req.node_id)
-    const nodeId = p.selected_node_id ?? fail(409, 'no_capacity', 'no node can run this model', { reasons: p.candidates.map((c) => `${c.node_name}: ${c.reasons.join(', ')}`) })
+    const nodeId = req.replicas?.[0].node_id ?? p.selected_node_id ?? fail(409, 'no_capacity', 'no node can run this model', { reasons: p.candidates.map((c) => `${c.node_name}: ${c.reasons.join(', ')}`) })
     const node = byId(nodes, nodeId, 'node')
     const d: Deployment = {
       id: uuid(),
@@ -337,6 +371,7 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
       can_edit: true,
       created_at: now(),
     }
+    place(d, req.replicas ?? [{ node_id: node.id }])
     deployments.push(d)
     emit({ type: 'deployment', data: structuredClone(d) })
     return ok(view(u, d))
@@ -347,16 +382,16 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
     if (method === 'GET') return ok(view(u, d))
     if (!canEdit(u, d)) fail(403, 'forbidden', 'only the creator or an admin can change this deployment')
     if (method === 'PATCH') {
-      const req = b as DeploymentUpdate
+      const { replicas, ...req } = b as DeploymentUpdate
       if (req.slug !== undefined && !SLUG.test(req.slug)) fail(400, 'validation', 'invalid slug')
       if (req.slug && req.slug !== d.slug && deployments.some((x) => x.slug === req.slug)) fail(409, 'conflict', 'slug already in use')
       for (const [k, v] of Object.entries(req)) if (v !== undefined) (d as unknown as Record<string, unknown>)[k] = v
-      d.revision++
+      place(d, replicas ?? (d.replicas ?? []).filter((r) => r.status.phase !== 'removing'))
       emit({ type: 'deployment', data: structuredClone(d) })
       return ok(view(u, d))
     }
     if (method === 'DELETE') {
-      d.status = { ...d.status, phase: 'removing' }
+      place(d, [])
       emit({ type: 'deployment', data: structuredClone(d) })
       return ok(view(u, d))
     }

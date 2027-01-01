@@ -2,8 +2,8 @@
 // the OpenAI-compatible /v1 endpoints and the native per-model API under
 // /api/v1/models/{slug}. Requests are translated to the drivers' native APIs
 // (ollama /api/chat, /api/generate, /api/embed; whisper.cpp /inference) so
-// every driver option can be set per request, and forwarded to the node that
-// hosts the deployment (package nodeclient).
+// every driver option can be set per request, and forwarded to one of the nodes
+// that host the deployment (see Queue for the choice; package nodeclient).
 //
 // Options are merged with options.MergeOptions (template defaults →
 // deployment defaults → request) bounded by template ∩ deployment limits and
@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -65,10 +66,11 @@ type Gateway struct {
 func New(c *core.Core, nodes Doer, cfg *config.Config, log *slog.Logger, usage *Usage) *Gateway {
 	g := &Gateway{Core: c, Nodes: nodes, Cfg: cfg, Log: log, Usage: usage, Queue: NewQueue(), limiter: auth.NewLimiter(), KeepAlive: 15 * time.Second, inflight: map[string]int{}}
 	if c != nil {
-		c.LoadStats = func(id string) (int, int) {
+		c.LoadStats = func(id string) (map[string]int, int) {
 			s := g.Queue.Stats(id)
-			return s.InFlight, s.Queued
+			return s.Nodes, s.Queued
 		}
+		g.Queue.Loaded, g.Queue.Online = c.LoadedModels, c.Online
 	}
 	return g
 }
@@ -162,7 +164,7 @@ func requireCap(m core.Model, what string, caps ...catalog.Capability) error {
 
 func (g *Gateway) requireReady(m core.Model) error {
 	if !g.Core.Ready(m) {
-		e := apierr.New(apierr.Unavailable, "model %q is not ready (phase %s%s)", m.D.Slug, m.D.Phase, offline(g, m))
+		e := apierr.New(apierr.Unavailable, "model %q is not ready (phase %s%s)", m.D.Slug, m.D.Phase(), offline(g, m))
 		e.RetryAfter = 5
 		return e
 	}
@@ -170,19 +172,51 @@ func (g *Gateway) requireReady(m core.Model) error {
 }
 
 func offline(g *Gateway, m core.Model) string {
-	if m.N == nil || !g.Core.Online(m.N.ID) {
-		return ", node offline"
+	if slices.ContainsFunc(m.Nodes, func(n core.ModelNode) bool { return g.Core.Online(n.N.ID) }) {
+		return ""
 	}
-	return ""
+	return ", node offline"
 }
 
 // ---------------------------------------------------------------- options
 
+// route is a node that can take a request, with the options for it: bounds
+// like num_thread and num_ctx depend on the node.
+type route struct {
+	node   core.ModelNode
+	placed map[options.Placement]options.Values
+}
+
 // MergeOptions merges request options for an endpoint kind and splits them
-// by placement. Request options that do not apply to the endpoint are
+// by placement, for every node that can take the request: the ready ones
+// whose limits allow its options. It fails with the preferred node's error
+// when there is none. Request options that do not apply to the endpoint are
 // rejected; inherited defaults that do not apply are dropped.
-func (g *Gateway) MergeOptions(m core.Model, kind string, req options.Values) (map[options.Placement]options.Values, error) {
-	return mergeFor(m.D, m.N, kind, req)
+func (g *Gateway) MergeOptions(m core.Model, kind string, req options.Values) ([]route, error) {
+	var out []route
+	var first error
+	try := func(n core.ModelNode) {
+		placed, err := mergeFor(m.D, n.N, kind, req)
+		if err == nil {
+			out = append(out, route{node: n, placed: placed})
+		} else if first == nil {
+			first = err
+		}
+	}
+	for _, n := range m.Nodes {
+		if n.Ready {
+			try(n)
+		}
+	}
+	if len(out) == 0 && first == nil {
+		// Not ready: invalid options are still reported as such (the caller
+		// checks requireReady afterwards).
+		try(core.ModelNode{N: m.N})
+	}
+	if len(out) == 0 {
+		return nil, first
+	}
+	return out, nil
 }
 
 func mergeFor(d *store.Deployment, n *store.Node, kind string, req options.Values) (map[options.Placement]options.Values, error) {
@@ -241,22 +275,61 @@ func nodeErr(resp *http.Response) error {
 	return apierr.New(apierr.UpstreamError, "backend error (HTTP %d)", resp.StatusCode)
 }
 
-// post waits for a backend slot of the deployment (see Queue) and sends the
-// request to its node. The slot is released when the response body is
-// closed (or on error).
-func (g *Gateway) post(ctx context.Context, m core.Model, path, contentType string, body io.Reader) (*http.Response, error) {
+// bodyFunc builds the request body for a route (called again when the
+// request moves to another node). The body is closed after the call.
+type bodyFunc func(rt route) (body io.ReadCloser, contentType string, err error)
+
+// post waits for a backend slot on one of the routes' nodes (see Queue) and
+// sends the request there. When a node turns out to be unavailable before it
+// answered, the request moves on to the others. The slot is released when the
+// response body is closed (or on error).
+func (g *Gateway) post(ctx context.Context, m core.Model, path string, routes []route, body bodyFunc) (*http.Response, error) {
 	set := g.Core.Settings()
-	release, err := g.Queue.Acquire(ctx, m.D.ID, callerFrom(ctx), Slots(m), set.MaxQueuePerModel, time.Duration(set.QueueTimeoutSeconds)*time.Second)
+	timeout := time.Duration(set.QueueTimeoutSeconds) * time.Second
+	routes = slices.Clone(routes)
+	for {
+		targets := make([]Target, len(routes))
+		for i, rt := range routes {
+			targets[i] = newTarget(m.D, rt.node, g.Core.RAMOvercommit(rt.node.N))
+		}
+		ticket, err := g.Queue.Acquire(ctx, m.D.ID, callerFrom(ctx), targets, set.MaxQueuePerModel, timeout)
+		if err != nil {
+			return nil, err
+		}
+		rt := routes[ticket.Index]
+		resp, err := g.sendRoute(ctx, m, rt, path, body)
+		if err == nil {
+			ticket.Loaded()
+			resp.Body = &releaseBody{ReadCloser: resp.Body, release: ticket.Release}
+			return resp, nil
+		}
+		ticket.Release()
+		if len(routes) == 1 || ctx.Err() != nil || !nodeUnavailable(err) {
+			return nil, err
+		}
+		g.Log.Warn("node cannot serve the request, trying another one", "node", rt.node.N.ID, "deployment", m.D.ID, "err", err)
+		routes = slices.Delete(routes, ticket.Index, ticket.Index+1)
+	}
+}
+
+func (g *Gateway) sendRoute(ctx context.Context, m core.Model, rt route, path string, body bodyFunc) (*http.Response, error) {
+	b, contentType, err := body(rt)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := g.send(ctx, m, path, contentType, body)
-	if err != nil {
-		release()
-		return nil, err
+	defer b.Close()
+	return g.send(ctx, m, rt.node.N, path, contentType, b)
+}
+
+// nodeUnavailable reports whether err is a problem of the node (not of the
+// request), so another node may succeed: it is unreachable, does not have the
+// model ready or not enough memory to load it.
+func nodeUnavailable(err error) bool {
+	var ae *apierr.Error
+	if !errors.As(err, &ae) {
+		return false
 	}
-	resp.Body = &releaseBody{ReadCloser: resp.Body, release: release}
-	return resp, nil
+	return ae.Code == apierr.Unavailable || (ae.Code == apierr.UpstreamError && strings.Contains(ae.Message, "requires more system memory"))
 }
 
 type releaseBody struct {
@@ -270,8 +343,8 @@ func (b *releaseBody) Close() error {
 	return err
 }
 
-func (g *Gateway) send(ctx context.Context, m core.Model, path, contentType string, body io.Reader) (*http.Response, error) {
-	resp, err := g.Nodes.Do(ctx, nodeclient.Request{Node: m.N, DeploymentID: m.D.ID, Driver: m.D.Driver, Path: path, Body: body, ContentType: contentType})
+func (g *Gateway) send(ctx context.Context, m core.Model, n *store.Node, path, contentType string, body io.Reader) (*http.Response, error) {
+	resp, err := g.Nodes.Do(ctx, nodeclient.Request{Node: n, DeploymentID: m.D.ID, Driver: m.D.Driver, Path: path, Body: body, ContentType: contentType})
 	if err != nil {
 		switch {
 		case errors.Is(err, nodeclient.ErrRevoked):
@@ -281,7 +354,7 @@ func (g *Gateway) send(ctx context.Context, m core.Model, path, contentType stri
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		}
-		g.Log.Warn("node request failed", "node", m.N.ID, "deployment", m.D.ID, "err", err)
+		g.Log.Warn("node request failed", "node", n.ID, "deployment", m.D.ID, "err", err)
 		e := apierr.New(apierr.Unavailable, "node of model %q is unreachable", m.D.Slug)
 		e.RetryAfter = 5
 		return nil, e
@@ -292,13 +365,31 @@ func (g *Gateway) send(ctx context.Context, m core.Model, path, contentType stri
 	return resp, nil
 }
 
-// postJSON sends a JSON body to an ollama path.
-func (g *Gateway) postJSON(ctx context.Context, m core.Model, path string, body any) (*http.Response, error) {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
+// ollamaRequest is a request body without the options, which depend on the
+// node it is sent to.
+type ollamaRequest struct {
+	body   map[string]any
+	routes []route
+}
+
+// postJSON sends a request to an ollama path.
+func (g *Gateway) postJSON(ctx context.Context, m core.Model, path string, req ollamaRequest) (*http.Response, error) {
+	return g.post(ctx, m, path, req.routes, func(rt route) (io.ReadCloser, string, error) {
+		b, err := json.Marshal(req.bodyFor(rt))
+		if err != nil {
+			return nil, "", err
+		}
+		return io.NopCloser(bytes.NewReader(b)), "application/json", nil
+	})
+}
+
+func (r ollamaRequest) bodyFor(rt route) map[string]any {
+	body := maps.Clone(r.body)
+	if o := rt.placed[options.PlacementOptions]; len(o) > 0 {
+		body["options"] = o
 	}
-	return g.post(ctx, m, path, "application/json", bytes.NewReader(b))
+	maps.Copy(body, rt.placed[options.PlacementRequest])
+	return body
 }
 
 // ctxErr reports why ctx ended: an upstream_timeout API error when the

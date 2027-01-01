@@ -50,7 +50,14 @@ dashboard configuration.
   Keys can be **edited** (`PATCH /api/v1/api-keys/{id}`: name, scopes, models, expiry, rate limits; the secret stays)
   and **rotated** (`POST /api/v1/api-keys/{id}/rotate`: new secret shown once, the old one stops working immediately);
   both need an interactive session, own keys or any key for admins.
-- **Model queue:** each model accepts its node's `num_parallel` + 1 requests at a time; further requests wait on the
+- **Several nodes per model:** a deployment can be installed on several nodes (`replicas: [{"node_id", "priority"}]` in
+  `POST /api/v1/deployments` and `PATCH /api/v1/deployments/{id}`; clients keep using one slug). Priority 1 is used
+  first, equal priorities share the load. A request goes to the next priority while the preferred node processes as
+  many requests of the model as it can (`num_parallel`), is offline or does not have the model ready yet. On nodes with
+  a RAM overcommit ratio above 1 it also does so while other loaded models leave no memory for the model, even if they
+  are idle (until `keep_alive` unloads them). If no node has room, the preferred node whose other models are idle
+  unloads them. A request that fails because the node is unreachable or out of memory is repeated on the other nodes.
+- **Model queue:** each model accepts `num_parallel` + 1 requests at a time on each of its nodes; further requests wait on the
   dashboard and are served round robin between API keys (web sessions: users). At most `max_queue_per_model`
   (default 200) requests wait, each at most `queue_timeout_seconds` (default 300); otherwise `429 rate_limited`
   with `Retry-After`. Raise `OLLAMA_NUM_PARALLEL` on the node for more throughput.

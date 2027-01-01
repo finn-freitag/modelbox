@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -24,7 +25,22 @@ type DeploymentStatusView struct {
 	AppliedRevision int64     `json:"applied_revision"`
 }
 
-// DeploymentView is the API representation of a deployment.
+// ReplicaView is the placement of a deployment on one node.
+type ReplicaView struct {
+	NodeID     string `json:"node_id"`
+	NodeName   string `json:"node_name"`
+	NodeOnline bool   `json:"node_online"`
+	// Priority: 1 = preferred; equal values share the load.
+	Priority int                  `json:"priority"`
+	Revision int64                `json:"revision"`
+	Status   DeploymentStatusView `json:"status"`
+	// InFlight is the number of requests running on this node.
+	InFlight int `json:"in_flight"`
+}
+
+// DeploymentView is the API representation of a deployment. NodeID, NodeName
+// and NodeOnline describe the preferred replica, Revision and Status the one
+// that represents the deployment (the first ready one, else the preferred).
 type DeploymentView struct {
 	ID             string               `json:"id"`
 	Slug           string               `json:"slug"`
@@ -41,6 +57,7 @@ type DeploymentView struct {
 	NodeID         string               `json:"node_id"`
 	NodeName       string               `json:"node_name,omitempty"`
 	NodeOnline     bool                 `json:"node_online"`
+	Replicas       []ReplicaView        `json:"replicas,omitempty"`
 	Defaults       options.Values       `json:"defaults"`
 	Limits         options.Limits       `json:"limits"`
 	AvailableToAll bool                 `json:"available_to_all"`
@@ -58,15 +75,15 @@ type DeploymentView struct {
 
 // DeploymentView converts a deployment; p (optional) fills can_edit and,
 // for principals below installer, reduces the view to what a model user needs
-// (L3): no node id/name, no creator, and grants only listing the caller.
+// (L3): no nodes (id, name, replicas), no creator, and grants only listing the caller.
 func (c *Core) DeploymentView(d *store.Deployment, p *authz.Principal) DeploymentView {
 	t := d.Template
+	prim, st := d.Primary(), d.Status()
 	v := DeploymentView{ID: d.ID, Slug: d.Slug, Name: d.Name, Description: t.Description, TemplateID: d.TemplateID, Custom: d.TemplateID == nil,
 		Driver: d.Driver, Capabilities: t.Capabilities, MCPTools: t.EffectiveMCPTools(), ModelRef: t.ModelRef, Requirements: t.Requirements,
-		Template: t, NodeID: d.NodeID, NodeName: d.NodeName, NodeOnline: c.Online(d.NodeID), Defaults: d.Defaults, Limits: d.Limits,
-		AvailableToAll: d.AvailableToAll, Grants: d.Grants, CreatedBy: d.CreatedBy, CreatedByEmail: d.CreatedByEmail, Revision: d.Revision,
-		Status: DeploymentStatusView{Phase: d.Phase, ProgressBytes: d.ProgressBytes, TotalBytes: d.TotalBytes, Message: d.StatusMessage,
-			UpdatedAt: d.StatusUpdatedAt, AppliedRevision: d.StatusRevision},
+		Template: t, NodeID: prim.NodeID, NodeName: prim.NodeName, NodeOnline: c.Online(prim.NodeID), Defaults: d.Defaults, Limits: d.Limits,
+		AvailableToAll: d.AvailableToAll, Grants: d.Grants, CreatedBy: d.CreatedBy, CreatedByEmail: d.CreatedByEmail, Revision: st.Revision,
+		Status:    statusView(st, d.Phase()),
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 	if v.Defaults == nil {
 		v.Defaults = options.Values{}
@@ -77,15 +94,28 @@ func (c *Core) DeploymentView(d *store.Deployment, p *authz.Principal) Deploymen
 	if v.MCPTools == nil {
 		v.MCPTools = []string{}
 	}
+	var inFlight map[string]int
+	queued := 0
+	if c.LoadStats != nil {
+		inFlight, queued = c.LoadStats(d.ID)
+	}
+	for _, r := range d.Replicas {
+		v.Replicas = append(v.Replicas, ReplicaView{NodeID: r.NodeID, NodeName: r.NodeName, NodeOnline: c.Online(r.NodeID), Priority: r.Priority,
+			Revision: r.Revision, Status: statusView(r, r.Phase), InFlight: inFlight[r.NodeID]})
+	}
 	if p != nil {
 		e := p.CanEditDeployment(DeploymentRef(d))
 		v.CanEdit = &e
 		if p.Role.AtLeast(authz.RoleInstaller) && c.LoadStats != nil {
-			in, q := c.LoadStats(d.ID)
-			v.Load = &LoadView{InFlight: in, Queued: q}
+			v.Load = &LoadView{Queued: queued}
+			for _, n := range inFlight {
+				v.Load.InFlight += n
+			}
 		}
 		if !p.Role.AtLeast(authz.RoleInstaller) {
 			v.NodeID, v.NodeName, v.CreatedByEmail = "", "", ""
+			v.NodeOnline = v.NodeOnline || c.anyReady(d)
+			v.Replicas = nil
 			v.Grants = []string{}
 			if slices.Contains(d.Grants, p.UserID) {
 				v.Grants = []string{p.UserID}
@@ -101,8 +131,20 @@ func (c *Core) DeploymentView(d *store.Deployment, p *authz.Principal) Deploymen
 	return v
 }
 
+func statusView(r store.Replica, phase string) DeploymentStatusView {
+	return DeploymentStatusView{Phase: phase, ProgressBytes: r.ProgressBytes, TotalBytes: r.TotalBytes, Message: r.StatusMessage,
+		UpdatedAt: r.StatusUpdatedAt, AppliedRevision: r.StatusRevision}
+}
+
+// anyReady reports whether some online node has the deployment ready.
+func (c *Core) anyReady(d *store.Deployment) bool {
+	return slices.ContainsFunc(d.Replicas, func(r store.Replica) bool {
+		return !r.Deleting && r.Phase == store.PhaseReady && c.Online(r.NodeID)
+	})
+}
+
 // LoadView is the request load of a deployment: requests sent to its
-// backend and requests waiting for a slot on the dashboard.
+// backends and requests waiting for a slot on the dashboard.
 type LoadView struct {
 	InFlight int `json:"in_flight"`
 	Queued   int `json:"queued"`
@@ -168,15 +210,45 @@ type ModelInfo struct {
 	CreatedAt    time.Time            `json:"-"`
 }
 
-// Model is a resolved, usable deployment together with its node.
+// Model is a resolved, usable deployment together with its nodes.
 type Model struct {
 	D *store.Deployment
+	// N is the node whose limits describe the model (ModelInfo, schemas): the
+	// preferred ready replica's, else the preferred one's.
 	N *store.Node
+	// Nodes are the candidates for requests: the replicas that are not being
+	// removed, by priority.
+	Nodes []ModelNode
 }
 
-// Ready reports whether inference can be routed.
+// ModelNode is one node a model can run on.
+type ModelNode struct {
+	N        *store.Node
+	Priority int
+	// Ready: the model is installed and the node connected and not revoked.
+	Ready bool
+}
+
+// newModel combines a deployment with its nodes.
+func (c *Core) newModel(d *store.Deployment, nodes map[string]*store.Node) Model {
+	m := Model{D: d}
+	for _, r := range d.Replicas {
+		n := nodes[r.NodeID]
+		if n == nil || r.Deleting {
+			continue
+		}
+		mn := ModelNode{N: n, Priority: r.Priority, Ready: !d.Deleting && r.Phase == store.PhaseReady && !n.Revoked() && c.Online(n.ID)}
+		if m.N == nil || (mn.Ready && !c.Ready(m)) {
+			m.N = n
+		}
+		m.Nodes = append(m.Nodes, mn)
+	}
+	return m
+}
+
+// Ready reports whether inference can be routed to at least one node.
 func (c *Core) Ready(m Model) bool {
-	return m.D.Phase == store.PhaseReady && !m.D.Deleting && m.N != nil && !m.N.Revoked() && c.Online(m.N.ID)
+	return slices.ContainsFunc(m.Nodes, func(n ModelNode) bool { return n.Ready })
 }
 
 // EffectiveDefaults are template+deployment defaults (clamped).
@@ -192,7 +264,7 @@ func (c *Core) ModelInfo(m Model) ModelInfo {
 	d := m.D
 	t := d.Template
 	mi := ModelInfo{ID: d.ID, Slug: d.Slug, Name: d.Name, Description: t.Description, TemplateID: d.TemplateID, Driver: d.Driver,
-		Capabilities: t.Capabilities, MCPTools: t.EffectiveMCPTools(), Ready: c.Ready(m), Phase: d.Phase,
+		Capabilities: t.Capabilities, MCPTools: t.EffectiveMCPTools(), Ready: c.Ready(m), Phase: d.Phase(),
 		Defaults: c.EffectiveDefaults(m), Limits: c.EffectiveLimits(m), SystemPrompt: t.SystemPrompt, License: t.License,
 		Endpoints: map[string]string{"native": "/api/v1/models/" + d.Slug, "openai_model": d.Slug, "mcp": "/mcp/" + d.Slug}, CreatedAt: d.CreatedAt}
 	if mi.Limits == nil {
@@ -230,11 +302,18 @@ func (c *Core) ResolveModel(ctx context.Context, p *authz.Principal, s authz.Sur
 		}
 		return Model{}, apierr.New(apierr.NotFound, "model %q not found", slug)
 	}
-	n, err := c.Store.Q().GetNode(ctx, d.NodeID)
-	if err != nil {
-		return Model{}, err
+	nodes := map[string]*store.Node{}
+	for _, r := range d.Replicas {
+		n, err := c.Store.Q().GetNode(ctx, r.NodeID)
+		if errors.Is(err, apierr.ErrNotFound) {
+			continue // deleted in the meantime
+		}
+		if err != nil {
+			return Model{}, err
+		}
+		nodes[n.ID] = n
 	}
-	return Model{D: d, N: n}, nil
+	return c.newModel(d, nodes), nil
 }
 
 // AccessibleModels lists deployments p may use on surface s.
@@ -257,7 +336,7 @@ func (c *Core) AccessibleModels(ctx context.Context, p *authz.Principal, s authz
 	var out []Model
 	for _, d := range deps {
 		if !d.Deleting && p.CanUseModel(DeploymentRef(d)) {
-			out = append(out, Model{D: d, N: byID[d.NodeID]})
+			out = append(out, c.newModel(d, byID))
 		}
 	}
 	return out, nil

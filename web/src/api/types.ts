@@ -194,6 +194,23 @@ export interface DeploymentStatus {
   applied_revision?: number
 }
 
+/** Placement of a deployment on one node. */
+export interface Replica {
+  node_id: string
+  node_name: string
+  node_online: boolean
+  /** 1 = preferred; equal values share the load. */
+  priority: number
+  revision: number
+  status: DeploymentStatus
+  in_flight: number
+}
+
+export interface ReplicaInput {
+  node_id: string
+  priority?: number
+}
+
 export interface Deployment {
   id: string
   slug: string
@@ -207,9 +224,12 @@ export interface Deployment {
   model_ref: ModelRef
   requirements: Requirements
   template?: Template
+  /** The preferred replica's node. */
   node_id: string
   node_name?: string
   node_online?: boolean
+  /** All nodes, preferred first (installers and admins only). */
+  replicas?: Replica[]
   defaults: Record<string, unknown>
   limits: Limits
   available_to_all: boolean
@@ -240,14 +260,21 @@ export interface DeploymentCreate {
   custom?: CustomModel
   slug?: string
   name?: string
+  /** Short form for one node; exclusive with replicas. Neither = the scheduler picks a node. */
   node_id?: string
+  replicas?: ReplicaInput[]
   defaults?: Record<string, unknown>
   limits?: Limits
   available_to_all?: boolean
   grants?: string[]
 }
 
+/** Dry run: a new deployment, or more nodes for an existing one (deployment_id). */
+export type PlanRequest = DeploymentCreate | { deployment_id: string }
+
 export interface DeploymentUpdate {
+  /** Replaces the set of nodes. */
+  replicas?: ReplicaInput[]
   slug?: string
   name?: string
   defaults?: Record<string, unknown>

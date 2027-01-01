@@ -305,7 +305,7 @@ func TestAgentFlow(t *testing.T) {
 	a.status(depID, modelboxv1.DeploymentPhase_DEPLOYMENT_PHASE_READY, ap.Revision)
 	eventually(t, "deployment ready", func() bool {
 		d, _ := e.store.Q().GetDeployment(context.Background(), depID)
-		return d != nil && d.Phase == store.PhaseReady
+		return d != nil && d.Phase() == store.PhaseReady
 	})
 
 	// API key for inference.

@@ -179,32 +179,94 @@ const (
 	PhaseRemoving = "removing"
 )
 
-// Deployment is a model deployed on a node.
+// Replica is the placement of a deployment on one node.
+type Replica struct {
+	NodeID   string `json:"node_id"`
+	NodeName string `json:"node_name"`
+	// Priority orders the replicas for routing: 1 is preferred, equal values
+	// share the load.
+	Priority        int       `json:"priority"`
+	Revision        int64     `json:"revision"`
+	Deleting        bool      `json:"deleting"`
+	Phase           string    `json:"phase"`
+	ProgressBytes   int64     `json:"progress_bytes"`
+	TotalBytes      int64     `json:"total_bytes"`
+	StatusMessage   string    `json:"status_message"`
+	StatusRevision  int64     `json:"status_revision"`
+	StatusUpdatedAt time.Time `json:"status_updated_at"`
+}
+
+// Deployment is a model deployed on one or more nodes.
 type Deployment struct {
-	ID              string
-	Slug            string
-	Name            string
-	NodeID          string
-	NodeName        string
-	Driver          string
-	TemplateID      *string
-	Template        catalog.Template // snapshot
-	Defaults        options.Values
-	Limits          options.Limits
-	AvailableToAll  bool
-	CreatedBy       *string
-	CreatedByEmail  string
-	Revision        int64
-	Deleting        bool
-	Phase           string
-	ProgressBytes   int64
-	TotalBytes      int64
-	StatusMessage   string
-	StatusRevision  int64
-	StatusUpdatedAt time.Time
-	Grants          []string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID             string
+	Slug           string
+	Name           string
+	Driver         string
+	TemplateID     *string
+	Template       catalog.Template // snapshot
+	Defaults       options.Values
+	Limits         options.Limits
+	AvailableToAll bool
+	CreatedBy      *string
+	CreatedByEmail string
+	// Deleting marks the whole deployment for removal (single replicas have
+	// their own flag).
+	Deleting bool
+	// Replicas are ordered by priority, then age. A stored deployment has at
+	// least one.
+	Replicas  []Replica
+	Grants    []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Replica returns the replica on a node (nil if there is none).
+func (d *Deployment) Replica(nodeID string) *Replica {
+	for i := range d.Replicas {
+		if d.Replicas[i].NodeID == nodeID {
+			return &d.Replicas[i]
+		}
+	}
+	return nil
+}
+
+// Primary is the preferred replica: the first one that is not being removed
+// (else the first; a zero Replica if there is none).
+func (d *Deployment) Primary() Replica {
+	for _, r := range d.Replicas {
+		if !r.Deleting {
+			return r
+		}
+	}
+	if len(d.Replicas) > 0 {
+		return d.Replicas[0]
+	}
+	return Replica{}
+}
+
+// Status is the replica that represents the state of the whole deployment:
+// the first ready one (the model is usable as soon as one node has it), else
+// the primary.
+func (d *Deployment) Status() Replica {
+	if !d.Deleting {
+		for _, r := range d.Replicas {
+			if !r.Deleting && r.Phase == PhaseReady {
+				return r
+			}
+		}
+	}
+	return d.Primary()
+}
+
+// Phase is the phase of the whole deployment (see Status).
+func (d *Deployment) Phase() string {
+	if d.Deleting {
+		return PhaseRemoving
+	}
+	if p := d.Status().Phase; p != "" {
+		return p
+	}
+	return PhasePending
 }
 
 // AuditEntry is one audit log row.

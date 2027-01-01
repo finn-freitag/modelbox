@@ -22,6 +22,7 @@ import type {
   ModelInfo,
   Node,
   NodeUpdate,
+  PlanRequest,
   PlanResponse,
   Role,
   Settings,
@@ -129,7 +130,7 @@ export const api = {
 
   deployments: () => request<{ deployments: Deployment[] }>('GET', '/deployments').then((r) => r.deployments),
   deployment: (id: string) => request<Deployment>('GET', `/deployments/${enc(id)}`),
-  planDeployment: (req: DeploymentCreate) => request<PlanResponse>('POST', '/deployments/plan', req),
+  planDeployment: (req: PlanRequest) => request<PlanResponse>('POST', '/deployments/plan', req),
   createDeployment: (req: DeploymentCreate) => request<Deployment>('POST', '/deployments', req),
   updateDeployment: (id: string, req: DeploymentUpdate) => request<Deployment>('PATCH', `/deployments/${enc(id)}`, req),
   deleteDeployment: (id: string, force = false) => request<Deployment | undefined>('DELETE', `/deployments/${enc(id)}${buildQuery({ force })}`),

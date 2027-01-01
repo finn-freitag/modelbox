@@ -34,17 +34,37 @@ type CustomModel struct {
 	SystemPrompt string `json:"system_prompt"`
 }
 
-// DeploymentInput is a create request.
+// ReplicaInput places a deployment on a node.
+type ReplicaInput struct {
+	NodeID string `json:"node_id"`
+	// Priority orders the nodes for requests: 1 is preferred, equal values
+	// share the load. 0 = position in the list.
+	Priority int `json:"priority"`
+}
+
+// MaxReplicaPriority is the highest (least preferred) priority value.
+const MaxReplicaPriority = 100
+
+// DeploymentInput is a create request. NodeID is the short form for a single
+// replica; without NodeID and Replicas the scheduler picks one node.
 type DeploymentInput struct {
 	TemplateID     string         `json:"template_id"`
 	Custom         *CustomModel   `json:"custom"`
 	Slug           string         `json:"slug"`
 	Name           string         `json:"name"`
 	NodeID         string         `json:"node_id"`
+	Replicas       []ReplicaInput `json:"replicas"`
 	Defaults       options.Values `json:"defaults"`
 	Limits         options.Limits `json:"limits"`
 	AvailableToAll bool           `json:"available_to_all"`
 	Grants         []string       `json:"grants"`
+}
+
+// PlanInput is a dry-run request: a new deployment, or with DeploymentID an
+// existing one that should get more replicas.
+type PlanInput struct {
+	DeploymentInput
+	DeploymentID string `json:"deployment_id"`
 }
 
 // DeploymentUpdate is a patch request (nil = unchanged).
@@ -55,6 +75,9 @@ type DeploymentUpdate struct {
 	Limits         *options.Limits `json:"limits"`
 	AvailableToAll *bool           `json:"available_to_all"`
 	Grants         *[]string       `json:"grants"`
+	// Replicas replaces the set of nodes: new ones are scheduled, missing ones
+	// removed, others only change their priority.
+	Replicas *[]ReplicaInput `json:"replicas"`
 }
 
 var slugSanitize = regexp.MustCompile(`[^a-z0-9.-]+`)
@@ -148,6 +171,61 @@ func OptionError(layer string, err error) error {
 	return apierr.New(apierr.InvalidOption, "%s: %v", layer, err)
 }
 
+// parseReplicas validates a replica list and fills missing priorities.
+func parseReplicas(in []ReplicaInput) ([]ReplicaInput, error) {
+	if len(in) == 0 {
+		return nil, apierr.New(apierr.Validation, "replicas must contain at least one node")
+	}
+	out := make([]ReplicaInput, 0, len(in))
+	seen := map[string]bool{}
+	for i, r := range in {
+		if !store.ValidID(r.NodeID) {
+			return nil, apierr.New(apierr.Validation, "replicas[%d]: invalid node_id", i)
+		}
+		if seen[r.NodeID] {
+			return nil, apierr.New(apierr.Validation, "replicas[%d]: node is listed twice", i)
+		}
+		seen[r.NodeID] = true
+		if r.Priority == 0 {
+			r.Priority = min(i+1, MaxReplicaPriority)
+		}
+		if r.Priority < 1 || r.Priority > MaxReplicaPriority {
+			return nil, apierr.New(apierr.Validation, "replicas[%d]: priority must be between 1 and %d", i, MaxReplicaPriority)
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// place checks that every node of want fits t. An empty want lets the
+// scheduler pick one node.
+func place(t catalog.Template, want []ReplicaInput, nodes []scheduler.Node) ([]ReplicaInput, error) {
+	noCapacity := func(msg string, reasons []string) error {
+		return apierr.New(apierr.NoCapacity, "%s", msg).WithDetails(map[string]any{"reasons": reasons})
+	}
+	if len(want) == 0 {
+		sel, cands := scheduler.Plan(schedRequest(t, ""), nodes)
+		if sel == "" {
+			return nil, noCapacity("no node can host this model", scheduler.Reasons(cands))
+		}
+		return []ReplicaInput{{NodeID: sel, Priority: 1}}, nil
+	}
+	var bad []scheduler.Candidate
+	for _, r := range want {
+		if sel, cands := scheduler.Plan(schedRequest(t, r.NodeID), nodes); sel == "" {
+			bad = append(bad, cands...)
+		}
+	}
+	if len(bad) > 0 {
+		msg := "the selected node cannot host this model"
+		if len(want) > 1 {
+			msg = fmt.Sprintf("%d of the %d selected nodes cannot host this model", len(bad), len(want))
+		}
+		return nil, noCapacity(msg, scheduler.Reasons(bad))
+	}
+	return want, nil
+}
+
 // schedulerNodes builds the scheduler snapshot.
 func (c *Core) schedulerNodes(ctx context.Context, q *store.Q) ([]scheduler.Node, map[string]*store.Node, error) {
 	nodes, err := q.ListNodes(ctx)
@@ -160,8 +238,9 @@ func (c *Core) schedulerNodes(ctx context.Context, q *store.Q) ([]scheduler.Node
 	}
 	reserved := map[string]scheduler.Resources{}
 	for _, d := range deps {
-		r := d.Template.Requirements
-		reserved[d.NodeID] = reserved[d.NodeID].Add(scheduler.Resources{RAM: r.RAM.Bytes(), VRAM: r.VRAM.Bytes(), Disk: r.Disk.Bytes()})
+		for _, r := range d.Replicas {
+			reserved[r.NodeID] = reserved[r.NodeID].Add(templateResources(d.Template))
+		}
 	}
 	byID := map[string]*store.Node{}
 	var out []scheduler.Node
@@ -194,35 +273,79 @@ func NodeCapacity(n *store.Node) scheduler.Resources {
 func NodeReserved(deps []*store.Deployment) scheduler.Resources {
 	var r scheduler.Resources
 	for _, d := range deps {
-		q := d.Template.Requirements
-		r = r.Add(scheduler.Resources{RAM: q.RAM.Bytes(), VRAM: q.VRAM.Bytes(), Disk: q.Disk.Bytes()})
+		r = r.Add(templateResources(d.Template))
 	}
 	return r
 }
 
-func schedRequest(t catalog.Template, nodeID string) scheduler.Request {
-	return scheduler.Request{Driver: t.Driver, PrefersGPU: t.Requirements.PrefersGPU, NodeID: nodeID,
-		Requirements: scheduler.Resources{RAM: t.Requirements.RAM.Bytes(), VRAM: t.Requirements.VRAM.Bytes(), Disk: t.Requirements.Disk.Bytes()}}
+func templateResources(t catalog.Template) scheduler.Resources {
+	r := t.Requirements
+	return scheduler.Resources{RAM: r.RAM.Bytes(), VRAM: r.VRAM.Bytes(), Disk: r.Disk.Bytes()}
 }
 
-// PlanDeployment is a dry run of CreateDeployment's placement.
-func (c *Core) PlanDeployment(ctx context.Context, a Actor, in DeploymentInput) (string, []scheduler.Candidate, error) {
+func schedRequest(t catalog.Template, nodeID string) scheduler.Request {
+	return scheduler.Request{Driver: t.Driver, PrefersGPU: t.Requirements.PrefersGPU, NodeID: nodeID, Requirements: templateResources(t)}
+}
+
+// PlanDeployment is a dry run of the placement of a new deployment or, with
+// DeploymentID, of additional replicas of an existing one (nodes that already
+// host it are evaluated as if it were not there).
+func (c *Core) PlanDeployment(ctx context.Context, a Actor, in PlanInput) (string, []scheduler.Candidate, error) {
 	if !a.P.Can(authz.PermDeploymentsCreate) {
 		return "", nil, forbidden()
 	}
-	t, _, err := c.resolveTemplate(a, &in)
-	if err != nil {
-		return "", nil, err
+	var t catalog.Template
+	var existing *store.Deployment
+	if in.DeploymentID != "" {
+		if in.TemplateID != "" || in.Custom != nil {
+			return "", nil, apierr.New(apierr.Validation, "set either deployment_id or a model, not both")
+		}
+		if !store.ValidID(in.DeploymentID) {
+			return "", nil, apierr.New(apierr.Validation, "invalid deployment_id")
+		}
+		d, err := c.editableDeployment(ctx, a, in.DeploymentID)
+		if err != nil {
+			return "", nil, err
+		}
+		existing, t = d, d.Template
+	} else {
+		var err error
+		if t, _, err = c.resolveTemplate(a, &in.DeploymentInput); err != nil {
+			return "", nil, err
+		}
 	}
 	nodes, _, err := c.schedulerNodes(ctx, c.Store.Q())
 	if err != nil {
 		return "", nil, err
+	}
+	if existing != nil {
+		for i := range nodes {
+			if existing.Replica(nodes[i].ID) != nil {
+				nodes[i].Reserved = nodes[i].Reserved.Sub(templateResources(t))
+				nodes[i].DiskFree = 0 // the model is (partly) on disk already
+			}
+		}
 	}
 	sel, cands := scheduler.Plan(schedRequest(t, in.NodeID), nodes)
 	if cands == nil {
 		cands = []scheduler.Candidate{}
 	}
 	return sel, cands, nil
+}
+
+// editableDeployment loads a deployment the actor may edit.
+func (c *Core) editableDeployment(ctx context.Context, a Actor, id string) (*store.Deployment, error) {
+	d, err := c.Store.Q().GetDeployment(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !a.P.CanEditDeployment(DeploymentRef(d)) {
+		if a.P.CanSeeDeployment(DeploymentRef(d)) {
+			return nil, forbidden()
+		}
+		return nil, apierr.ErrNotFound
+	}
+	return d, nil
 }
 
 // CreateDeployment validates, schedules, stores and pushes a deployment.
@@ -233,8 +356,20 @@ func (c *Core) CreateDeployment(ctx context.Context, a Actor, in DeploymentInput
 	if in.Slug != "" && !catalog.ValidID(in.Slug) {
 		return nil, apierr.New(apierr.Validation, "slug must match %s", catalog.IDPattern)
 	}
-	if in.NodeID != "" && !store.ValidID(in.NodeID) {
-		return nil, apierr.New(apierr.Validation, "invalid node_id")
+	var want []ReplicaInput
+	switch {
+	case in.NodeID != "" && in.Replicas != nil:
+		return nil, apierr.New(apierr.Validation, "set either node_id or replicas, not both")
+	case in.NodeID != "":
+		if !store.ValidID(in.NodeID) {
+			return nil, apierr.New(apierr.Validation, "invalid node_id")
+		}
+		want = []ReplicaInput{{NodeID: in.NodeID, Priority: 1}}
+	case in.Replicas != nil:
+		var err error
+		if want, err = parseReplicas(in.Replicas); err != nil {
+			return nil, err
+		}
 	}
 	t, tid, err := c.resolveTemplate(a, &in)
 	if err != nil {
@@ -289,41 +424,89 @@ func (c *Core) CreateDeployment(ctx context.Context, a Actor, in DeploymentInput
 	if err != nil {
 		return nil, err
 	}
-	sel, cands := scheduler.Plan(schedRequest(t, in.NodeID), nodes)
-	if sel == "" {
-		return nil, apierr.New(apierr.NoCapacity, "no node can host this model").WithDetails(map[string]any{"reasons": scheduler.Reasons(cands)})
+	placed, err := place(t, want, nodes)
+	if err != nil {
+		return nil, err
 	}
 	uid := a.P.UserID
-	d := &store.Deployment{ID: store.NewID(), Slug: slug, Name: name, NodeID: sel, Driver: t.Driver, TemplateID: tid, Template: t,
+	d := &store.Deployment{ID: store.NewID(), Slug: slug, Name: name, Driver: t.Driver, TemplateID: tid, Template: t,
 		Defaults: defaults, Limits: limits, AvailableToAll: in.AvailableToAll, CreatedBy: &uid, Grants: grants}
-
-	lock := c.nodeLock(sel)
-	lock.Lock()
-	err = c.Store.Tx(ctx, func(q *store.Q) error {
-		rev, err := q.BumpNodeRevision(ctx, sel)
-		if err != nil {
-			return err
-		}
-		d.Revision = rev
-		return q.CreateDeployment(ctx, d)
-	})
-	if err == nil {
-		var full *store.Deployment
-		if full, err = c.Store.Q().GetDeployment(ctx, d.ID); err == nil {
-			d = full
-			c.send(sel, &modelboxv1.DashboardMessage{Msg: &modelboxv1.DashboardMessage_Apply{Apply: &modelboxv1.Apply{Revision: uint64(d.Revision), Deployment: c.DeploymentProto(ctx, d)}}})
-		}
-	}
-	lock.Unlock()
-	if err != nil {
+	if d, err = c.applyReplicas(ctx, d, placed, nil, func(q *store.Q) error { return q.CreateDeployment(ctx, d) }); err != nil {
 		if errors.Is(err, apierr.ErrConflict) {
 			return nil, apierr.New(apierr.Conflict, "slug %q is already in use", slug)
 		}
 		return nil, err
 	}
-	c.Audit(ctx, a, "deployment.create", "deployment", d.ID, map[string]any{"slug": d.Slug, "template_id": tid, "node_id": sel, "custom": tid == nil})
+	c.Audit(ctx, a, "deployment.create", "deployment", d.ID, map[string]any{"slug": d.Slug, "template_id": tid, "replicas": placed, "custom": tid == nil})
 	c.publishDeployment(d)
 	return d, nil
+}
+
+// applyReplicas stores a change of a deployment together with its replicas
+// and pushes it: save runs in the transaction first, then the put replicas
+// are added or updated and the remove ones flagged, each with a new revision
+// of its node. It returns the stored deployment. The caller holds createMu.
+func (c *Core) applyReplicas(ctx context.Context, d *store.Deployment, put []ReplicaInput, remove []string, save func(q *store.Q) error) (*store.Deployment, error) {
+	prio := map[string]int{}
+	ids := slices.Clone(remove)
+	for _, r := range put {
+		prio[r.NodeID] = r.Priority
+		ids = append(ids, r.NodeID)
+	}
+	unlock, ids := c.lockNodes(ids)
+	defer unlock()
+	err := c.Store.Tx(ctx, func(q *store.Q) error {
+		if err := save(q); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			rev, err := q.BumpNodeRevision(ctx, id)
+			if err != nil {
+				return err
+			}
+			if p, ok := prio[id]; ok {
+				err = q.PutReplica(ctx, d.ID, store.Replica{NodeID: id, Priority: p, Revision: rev})
+			} else {
+				// Not found: the node confirmed an earlier removal just now.
+				if err = q.MarkReplicaDeleting(ctx, d.ID, id, rev); errors.Is(err, apierr.ErrNotFound) {
+					err = nil
+				}
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	full, err := c.Store.Q().GetDeployment(ctx, d.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		r := full.Replica(id)
+		switch {
+		case r == nil:
+		case r.Deleting:
+			c.sendRemove(id, full.ID, r.Revision)
+		default:
+			c.sendApply(ctx, full, *r)
+		}
+	}
+	return full, nil
+}
+
+func (c *Core) sendApply(ctx context.Context, d *store.Deployment, r store.Replica) {
+	n, _ := c.Store.Q().GetNode(ctx, r.NodeID)
+	c.send(r.NodeID, &modelboxv1.DashboardMessage{Msg: &modelboxv1.DashboardMessage_Apply{Apply: &modelboxv1.Apply{
+		Revision: uint64(r.Revision), Deployment: c.deploymentProto(d, n, r.Revision)}}})
+}
+
+func (c *Core) sendRemove(nodeID, deploymentID string, rev int64) {
+	c.send(nodeID, &modelboxv1.DashboardMessage{Msg: &modelboxv1.DashboardMessage_Remove{Remove: &modelboxv1.Remove{
+		Revision: uint64(rev), DeploymentId: deploymentID}}})
 }
 
 func (c *Core) freeSlug(ctx context.Context, q *store.Q, base string) (string, error) {
@@ -391,15 +574,11 @@ func (c *Core) ListDeployments(ctx context.Context, a Actor) ([]*store.Deploymen
 
 // UpdateDeployment applies a patch and pushes the new revision.
 func (c *Core) UpdateDeployment(ctx context.Context, a Actor, id string, in DeploymentUpdate) (*store.Deployment, error) {
-	d, err := c.Store.Q().GetDeployment(ctx, id)
+	c.createMu.Lock()
+	defer c.createMu.Unlock()
+	d, err := c.editableDeployment(ctx, a, id)
 	if err != nil {
 		return nil, err
-	}
-	if !a.P.CanEditDeployment(DeploymentRef(d)) {
-		if a.P.CanSeeDeployment(DeploymentRef(d)) {
-			return nil, forbidden()
-		}
-		return nil, apierr.ErrNotFound
 	}
 	if d.Deleting {
 		return nil, apierr.New(apierr.Conflict, "deployment is being removed")
@@ -441,14 +620,11 @@ func (c *Core) UpdateDeployment(ctx context.Context, a Actor, id string, in Depl
 		}
 	}
 
-	lock := c.nodeLock(d.NodeID)
-	lock.Lock()
-	err = c.Store.Tx(ctx, func(q *store.Q) error {
-		rev, err := q.BumpNodeRevision(ctx, d.NodeID)
-		if err != nil {
-			return err
-		}
-		d.Revision = rev
+	put, remove, err := c.changeReplicas(ctx, d, in.Replicas)
+	if err != nil {
+		return nil, err
+	}
+	d, err = c.applyReplicas(ctx, d, put, remove, func(q *store.Q) error {
 		if err := q.UpdateDeployment(ctx, d); err != nil {
 			return err
 		}
@@ -457,12 +633,6 @@ func (c *Core) UpdateDeployment(ctx context.Context, a Actor, id string, in Depl
 		}
 		return nil
 	})
-	if err == nil {
-		if d, err = c.Store.Q().GetDeployment(ctx, id); err == nil {
-			c.send(d.NodeID, &modelboxv1.DashboardMessage{Msg: &modelboxv1.DashboardMessage_Apply{Apply: &modelboxv1.Apply{Revision: uint64(d.Revision), Deployment: c.DeploymentProto(ctx, d)}}})
-		}
-	}
-	lock.Unlock()
 	if err != nil {
 		if errors.Is(err, apierr.ErrConflict) {
 			return nil, apierr.New(apierr.Conflict, "slug is already in use")
@@ -476,43 +646,80 @@ func (c *Core) UpdateDeployment(ctx context.Context, a Actor, id string, in Depl
 	if in.AvailableToAll != nil {
 		detail["available_to_all"] = *in.AvailableToAll
 	}
+	if in.Replicas != nil {
+		detail["replicas"] = put
+	}
 	c.Audit(ctx, a, "deployment.update", "deployment", d.ID, detail)
 	c.publishDeployment(d)
 	return d, nil
 }
 
+// changeReplicas computes which replicas to store and which to remove for a
+// replica list (nil = keep the current ones). Only nodes that do not host the
+// deployment yet are checked by the scheduler.
+func (c *Core) changeReplicas(ctx context.Context, d *store.Deployment, in *[]ReplicaInput) (put []ReplicaInput, remove []string, err error) {
+	if in == nil {
+		for _, r := range d.Replicas {
+			if !r.Deleting {
+				put = append(put, ReplicaInput{NodeID: r.NodeID, Priority: r.Priority})
+			}
+		}
+		return put, nil, nil
+	}
+	if put, err = parseReplicas(*in); err != nil {
+		return nil, nil, err
+	}
+	var added []ReplicaInput
+	wanted := map[string]bool{}
+	for _, r := range put {
+		wanted[r.NodeID] = true
+		// A replica that is still being removed keeps its reservation: taking
+		// it back needs no new capacity.
+		if d.Replica(r.NodeID) == nil {
+			added = append(added, r)
+		}
+	}
+	if len(added) > 0 {
+		nodes, _, err := c.schedulerNodes(ctx, c.Store.Q())
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := place(d.Template, added, nodes); err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, r := range d.Replicas {
+		if !wanted[r.NodeID] && !r.Deleting {
+			remove = append(remove, r.NodeID)
+		}
+	}
+	return put, remove, nil
+}
+
 // DeleteDeployment starts the removal (or drops the row with force).
 func (c *Core) DeleteDeployment(ctx context.Context, a Actor, id string, force bool) (*store.Deployment, bool, error) {
-	d, err := c.Store.Q().GetDeployment(ctx, id)
+	c.createMu.Lock()
+	defer c.createMu.Unlock()
+	d, err := c.editableDeployment(ctx, a, id)
 	if err != nil {
 		return nil, false, err
-	}
-	if !a.P.CanEditDeployment(DeploymentRef(d)) {
-		if a.P.CanSeeDeployment(DeploymentRef(d)) {
-			return nil, false, forbidden()
-		}
-		return nil, false, apierr.ErrNotFound
 	}
 	if force && !a.P.Can(authz.PermDeploymentsManageAll) {
 		return nil, false, apierr.New(apierr.Forbidden, "only admins can force-delete")
 	}
-	lock := c.nodeLock(d.NodeID)
-	lock.Lock()
-	err = c.Store.Tx(ctx, func(q *store.Q) error {
-		rev, err := q.BumpNodeRevision(ctx, d.NodeID)
-		if err != nil {
-			return err
-		}
-		d.Revision = rev
-		if force {
-			return q.DeleteDeployment(ctx, id)
-		}
-		return q.MarkDeploymentDeleting(ctx, id, rev)
-	})
-	if err == nil {
-		c.send(d.NodeID, &modelboxv1.DashboardMessage{Msg: &modelboxv1.DashboardMessage_Remove{Remove: &modelboxv1.Remove{Revision: uint64(d.Revision), DeploymentId: id}}})
+	var nodes []string
+	for _, r := range d.Replicas {
+		nodes = append(nodes, r.NodeID)
 	}
-	lock.Unlock()
+	if force {
+		err = c.forceDelete(ctx, id, nodes)
+	} else {
+		var full *store.Deployment
+		full, err = c.applyReplicas(ctx, d, nil, nodes, func(q *store.Q) error { return q.MarkDeploymentDeleting(ctx, id) })
+		if err == nil {
+			d = full
+		}
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -521,9 +728,61 @@ func (c *Core) DeleteDeployment(ctx context.Context, a Actor, id string, force b
 		c.publishDeploymentDeleted(d)
 		return d, true, nil
 	}
-	d.Deleting, d.Phase = true, store.PhaseRemoving
 	c.publishDeployment(d)
 	return d, false, nil
+}
+
+// forceDelete drops the row at once and tells the nodes to clean up.
+func (c *Core) forceDelete(ctx context.Context, id string, nodes []string) error {
+	unlock, nodes := c.lockNodes(nodes)
+	defer unlock()
+	revs := map[string]int64{}
+	err := c.Store.Tx(ctx, func(q *store.Q) error {
+		for _, n := range nodes {
+			rev, err := q.BumpNodeRevision(ctx, n)
+			if err != nil {
+				return err
+			}
+			revs[n] = rev
+		}
+		return q.DeleteDeployment(ctx, id)
+	})
+	if err != nil {
+		return err
+	}
+	for _, n := range nodes {
+		c.sendRemove(n, id, revs[n])
+	}
+	return nil
+}
+
+// replicaRemoved finishes the removal of a replica after the node confirmed
+// it. The caller holds the node lock.
+func (c *Core) replicaRemoved(ctx context.Context, d *store.Deployment, nodeID string) {
+	gone := false
+	err := c.Store.Tx(ctx, func(q *store.Q) (err error) {
+		if err = q.DeleteReplica(ctx, d.ID, nodeID); err != nil {
+			return err
+		}
+		gone, err = q.SettleDeployment(ctx, d.ID)
+		return err
+	})
+	if err != nil {
+		if !errors.Is(err, apierr.ErrNotFound) {
+			c.Log.Warn("remove replica", "deployment", d.ID, "node", nodeID, "err", err)
+		}
+		return
+	}
+	c.publishSettled(ctx, d, gone)
+}
+
+// publishSettled announces a deployment after SettleDeployment.
+func (c *Core) publishSettled(ctx context.Context, d *store.Deployment, gone bool) {
+	if gone {
+		c.publishDeploymentDeleted(d)
+	} else if now, err := c.Store.Q().GetDeployment(ctx, d.ID); err == nil {
+		c.publishDeployment(now)
+	}
 }
 
 // ---------------------------------------------------------------- proto
@@ -582,15 +841,12 @@ func RequestCeilings(d *store.Deployment, n *store.Node) options.Limits {
 	return options.Limits{"num_ctx": {Max: &mx}}
 }
 
-// DeploymentProto converts a stored deployment to the control-plane spec.
-func (c *Core) DeploymentProto(ctx context.Context, d *store.Deployment) *modelboxv1.Deployment {
-	n, _ := c.Store.Q().GetNode(ctx, d.NodeID)
-	return c.deploymentProto(d, n)
-}
-
-func (c *Core) deploymentProto(d *store.Deployment, n *store.Node) *modelboxv1.Deployment {
+// deploymentProto converts a stored deployment to the control-plane spec for
+// node n (option defaults depend on the node's ceilings) with the revision of
+// its replica there.
+func (c *Core) deploymentProto(d *store.Deployment, n *store.Node, rev int64) *modelboxv1.Deployment {
 	t := d.Template
-	p := &modelboxv1.Deployment{Id: d.ID, Driver: d.Driver, Slug: d.Slug, Revision: uint64(d.Revision),
+	p := &modelboxv1.Deployment{Id: d.ID, Driver: d.Driver, Slug: d.Slug, Revision: uint64(rev),
 		Requirements: &modelboxv1.Requirements{RamBytes: t.Requirements.RAM.Bytes(), VramBytes: t.Requirements.VRAM.Bytes(), DiskBytes: t.Requirements.Disk.Bytes()}}
 	if d.TemplateID != nil {
 		p.TemplateId = *d.TemplateID
