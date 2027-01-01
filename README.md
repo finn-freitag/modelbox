@@ -3,16 +3,17 @@
 **Self-hosted local AI models for office tools and AI assistants.** modelbox turns a few machines with
 CPUs or GPUs into one private model service: a **dashboard** with a web UI and a single API endpoint
 (OpenAI-compatible, a native per-model API and MCP) manages **nodes** that run models through
-[Ollama](https://ollama.com) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+[Ollama](https://ollama.com), [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp).
 Pick a model from the catalog, deploy it with one click, hand out an API key — your data never leaves
 your network.
 
 - **One endpoint for every model**: `/v1` works with any OpenAI SDK (chat, completions, embeddings,
-  speech-to-text, streaming), `/api/v1/models/{slug}` exposes the driver options (`seed`, `top_k`,
+  speech-to-text, image generation and editing, streaming), `/api/v1/models/{slug}` exposes the driver options (`seed`, `top_k`,
   `think`, whisper `beam_size`, …), `/mcp` plugs the models into Claude Code, Claude Desktop, Cursor and
-  other MCP clients as tools (chat, embed, similarity, OCR, transcribe).
-- **Curated catalog**: 33 verified templates — Gemma 4, Qwen 3, Llama 3.2, Mistral Small, Phi-4, Granite,
-  GLM-OCR / DeepSeek-OCR, BGE-M3 / Qwen3 / nomic embeddings, Whisper tiny → large-v3-turbo — with pinned
+  other MCP clients as tools (chat, embed, similarity, OCR, transcribe, create and edit images).
+- **Curated catalog**: 48 verified templates — Gemma 4, Qwen 3, Llama 3.2, Mistral Small, Phi-4, Granite,
+  GLM-OCR / DeepSeek-OCR, BGE-M3 / Qwen3 / nomic embeddings, Whisper tiny → large-v3-turbo, FLUX.2 klein / Z-Image / Qwen-Image — with pinned
   digests / SHA-256, licenses and resource requirements. Custom Ollama or Hugging Face models optional.
 - **Scheduler with resource limits**: nodes report their hardware; admins set RAM / VRAM / disk / CPU
   budgets; deployments go to a node that fits (GPU preferred where it helps) or are rejected with a reason.
@@ -46,6 +47,7 @@ flowchart LR
         agent1[modelbox-node<br/>agent + inference proxy]
         ollama1[Ollama]
         whisper1[whisper.cpp]
+        sd1[stable-diffusion.cpp]
     end
 
     subgraph node2[Node B - CPU]
@@ -64,6 +66,7 @@ flowchart LR
     dashboard -- ":7444" --> agent2
     agent1 --> ollama1
     agent1 --> whisper1
+    agent1 --> sd1
     agent2 --> ollama2
 ```
 
@@ -73,7 +76,7 @@ flowchart LR
 - **Data plane**: inference requests go from the dashboard straight to the node's proxy over HTTP/2 with
   mutual TLS (only the dashboard's certificate is accepted). Tokens are streamed through without
   buffering; closing the client connection cancels generation on the node.
-- **Drivers** (Ollama, whisper.cpp) never publish ports. Model management endpoints (pull, delete) are
+- **Drivers** (Ollama, whisper.cpp, stable-diffusion.cpp) never publish ports. Model management endpoints (pull, delete) are
   reachable only by the agent; the proxy forwards an allowlist of inference paths.
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · API: [docs/API.md](docs/API.md),
@@ -164,6 +167,14 @@ The node dials the dashboard (works behind NAT); the dashboard must reach the no
 (only the dashboard's client certificate is accepted). See [deploy/node/README.md](deploy/node/README.md)
 for all options, hard resource ceilings and GPU group ids.
 
+**Image models** run in an extra container that is off by default (it needs 8 GB of RAM or more, or a GPU). To
+enable it, add these lines to the node's `.env` (also for the quickstart) and run `docker compose up -d` again:
+
+```sh
+COMPOSE_PROFILES=images
+MODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp
+```
+
 ### 3. Set resource limits
 
 **Nodes → (node) → Limits**: RAM, VRAM, disk, CPU threads, max loaded models and parallel requests.
@@ -212,6 +223,7 @@ print(r.choices[0].message.content)
 
 emb = client.embeddings.create(model="bge-m3", input=["first text", "second text"])
 text = client.audio.transcriptions.create(model="whisper-base", file=open("meeting.m4a", "rb"))
+img = client.images.generate(model="flux2-klein-4b", prompt="a red fox in the snow, photo")   # base64 PNG
 ```
 
 **Claude Code (MCP)**:
@@ -221,8 +233,8 @@ claude mcp add --transport http modelbox https://modelbox.example.com/mcp \
   --header "Authorization: Bearer mbx_..."
 ```
 
-`/mcp` exposes `list_models` plus `chat`, `complete`, `embed`, `similarity`, `ocr` and `transcribe`
-with a `model` argument; `/mcp/{slug}` exposes only one model's tools. For other clients
+`/mcp` exposes `list_models` plus `chat`, `complete`, `embed`, `similarity`, `ocr`, `transcribe`,
+`generate_image` and `edit_image` with a `model` argument; `/mcp/{slug}` exposes only one model's tools. For other clients
 (Claude Desktop, Cursor, …):
 
 ```json
@@ -263,10 +275,10 @@ request (a role change or revoked grant takes effect immediately).
 - **Private CA** in the dashboard; nodes enroll with a single-use, expiring token that also pins the CA
   fingerprint; node certificates (90 days) renew automatically; revocation is enforced on every
   connection and every inference request.
-- **Isolation**: Ollama/whisper live on internal Docker networks; the node proxy forwards only allowlisted
+- **Isolation**: Ollama, whisper and stable-diffusion.cpp live on internal Docker networks; the node proxy forwards only allowlisted
   inference paths after checking that the request targets the deployment's own model; no Docker socket;
   read-only, capability-less, non-root containers.
-- **Supply chain**: catalog templates pin Ollama digests and whisper SHA-256; downloads only via https from
+- **Supply chain**: catalog templates pin Ollama digests and the SHA-256 of whisper and image model files; downloads only via https from
   `registry.ollama.ai` / `huggingface.co`; no server-side URL fetching unless an admin enables it.
 
 Threat model and reporting: [docs/SECURITY.md](docs/SECURITY.md).
@@ -277,6 +289,7 @@ Threat model and reporting: [docs/SECURITY.md](docs/SECURITY.md).
 |---|---|---|---|
 | `ollama` | Ollama (pinned image) | chat, completion, vision, tools, embeddings, OCR | CPU, NVIDIA (CUDA), AMD (ROCm), Intel/AMD (Vulkan) |
 | `whispercpp` | whisper.cpp `whisper-server` | speech-to-text (transcription, translation to English) | CPU, NVIDIA (CUDA), Vulkan |
+| `sdcpp` | stable-diffusion.cpp `sd-server` | image generation, image editing (with mask and reference images) | NVIDIA (CUDA), AMD/Intel (Vulkan), CPU (slow); amd64 only |
 
 | Template | Model | Driver | Capabilities | RAM | License |
 |---|---|---|---|---|---|
@@ -302,6 +315,10 @@ Threat model and reporting: [docs/SECURITY.md](docs/SECURITY.md).
 | `granite-embedding-30m` | Granite Embedding 30M | ollama | embeddings | 256 M | Apache-2.0 |
 | `all-minilm-22m` | all-MiniLM-L6-v2 | ollama | embeddings | 256 M | Apache-2.0 |
 | `whisper-tiny(-en)` / `base(-en)` / `small(-en)` / `medium` / `large-v3-turbo` | Whisper (GGML, quantized) | whispercpp | speech-to-text | 0.4–2 G | MIT |
+| `flux2-klein-4b` | FLUX.2 klein 4B | sdcpp | image generation and editing | 8 G | Apache-2.0 |
+| `z-image-turbo` | Z-Image-Turbo | sdcpp | image generation | 8 G | Apache-2.0 |
+| `qwen-image-2512` | Qwen-Image-2512 | sdcpp | image generation | 20 G | Apache-2.0 |
+| `qwen-image-edit-2511` | Qwen-Image-Edit-2511 | sdcpp | image editing | 20 G | Apache-2.0 |
 
 The catalog is generated from [templates/](templates) (`make catalog`); see
 [templates/README.md](templates/README.md) for adding models. Extra catalogs: `MODELBOX_CATALOG_URLS`.
@@ -336,10 +353,11 @@ npm run lint && npm run typecheck && npm test && npm run build
 scripts/e2e.sh            # full stack with real CPU models (smollm2, all-minilm, whisper tiny.en):
                           # builds images, deploys, exercises /v1, native API, MCP, roles, measures overhead
 KEEP=1 scripts/e2e.sh     # ... and leave it running
+IMAGES=1 scripts/e2e.sh   # ... and test image models too (5.4 GB download)
 ```
 
 Layout: `cmd/` (binaries), `internal/dashboard/` (API, auth, gateway, MCP, scheduler, store),
-`internal/node/` (agent, reconciler, proxy), `internal/drivers/` (Ollama, whisper.cpp), `internal/pki/`,
+`internal/node/` (agent, reconciler, proxy), `internal/drivers/` (Ollama, whisper.cpp, stable-diffusion.cpp), `internal/pki/`,
 `internal/catalog/`, `web/` (React UI, embedded into the dashboard binary), `templates/`, `deploy/`.
 CI: [.github/workflows](.github/workflows) (tests, govulncheck, image builds; nightly E2E; multi-arch
 release images on `ghcr.io/finn-freitag/modelbox-dashboard` and `ghcr.io/finn-freitag/modelbox-node`).

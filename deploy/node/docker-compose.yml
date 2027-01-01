@@ -1,4 +1,4 @@
-# modelbox node: agent + Ollama + whisper.cpp
+# modelbox node: agent + Ollama + whisper.cpp, optionally stable-diffusion.cpp (images)
 #
 #   cp .env.example .env    # set MODELBOX_NODE_DASHBOARD, MODELBOX_NODE_ENROLL_TOKEN, MODELBOX_NODE_ADVERTISE_URL
 #   docker compose up -d
@@ -6,12 +6,12 @@
 # GPU overlays: add -f docker-compose.nvidia.yml / .amd.yml / .intel.yml.
 #
 # Networks:
-#   drivers        internal (no internet): node <-> ollama / whisper. Drivers publish no ports.
+#   drivers        internal (no internet): node <-> ollama / whisper / sdcpp. Drivers publish no ports.
 #   ollama-egress  Ollama only, for model pulls from registry.ollama.ai / hf.co. Trade-off: the
 #                  Ollama process can reach the internet; it is never reachable from outside and
 #                  only the agent can trigger pulls (management endpoints are not proxied).
-#   uplink         node only: dashboard control stream (:7443), whisper model downloads from
-#                  huggingface.co, and the published inference port 7444.
+#   uplink         node only: dashboard control stream (:7443), whisper and image model downloads
+#                  from huggingface.co, and the published inference port 7444.
 # No Docker socket is mounted anywhere.
 
 name: modelbox-node
@@ -24,7 +24,7 @@ services:
       MODELBOX_NODE_DASHBOARD: ${MODELBOX_NODE_DASHBOARD:?set MODELBOX_NODE_DASHBOARD in .env}
       MODELBOX_NODE_ENROLL_TOKEN: ${MODELBOX_NODE_ENROLL_TOKEN:-}
       MODELBOX_NODE_ADVERTISE_URL: ${MODELBOX_NODE_ADVERTISE_URL:?set MODELBOX_NODE_ADVERTISE_URL in .env}
-      MODELBOX_NODE_DRIVERS: ollama,whispercpp
+      MODELBOX_NODE_DRIVERS: ${MODELBOX_NODE_DRIVERS:-ollama,whispercpp}
       MODELBOX_NODE_OLLAMA_URL: http://ollama:11434
       MODELBOX_NODE_WHISPERCPP_URL: http://whisper:8080
       MODELBOX_NODE_WHISPERCPP_MODELS_DIR: /models/whisper
@@ -40,6 +40,7 @@ services:
     volumes:
       - node-data:/data
       - whisper-models:/models/whisper
+      - sdcpp-models:/models/sdcpp
       # Optional node.yaml instead of / in addition to env (env wins):
       # - ./node.yaml:/etc/modelbox/node.yaml:ro
     ports:
@@ -48,7 +49,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: ${NODE_MEM_LIMIT:-256m}
+    mem_limit: ${NODE_MEM_LIMIT:-512m}
 
   ollama:
     image: ollama/ollama:0.40.22@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
@@ -106,6 +107,32 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: ${WHISPER_MEM_LIMIT:-2g}
 
+  # Image generation and editing (stable-diffusion.cpp), off by default because it needs
+  # 8 GB of RAM or more. To enable it, set in .env:
+  #   COMPOSE_PROFILES=images
+  #   MODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp
+  sdcpp:
+    profiles: [images]
+    # The Vulkan build; without a GPU it runs on the CPU.
+    image: ghcr.io/leejet/stable-diffusion.cpp:master-vulkan@sha256:6f0b67137afe2dc21a698be97f438cdd7928898a152aec5537323df035fe7fc1
+    restart: unless-stopped
+    user: "10001:10001"
+    entrypoint: ["/sd-server"]
+    # sd-server only answers to hosts it knows (protection against DNS rebinding).
+    # --params-backend disk keeps only the part of the model in RAM that is working.
+    command: ["--model-dir", "/models/sdcpp", "--listen-ip", "0.0.0.0", "--listen-port", "8368",
+      "--cors-origins", "http://sdcpp:8368",
+      "--no-media-view", "--dgl-dir", "/tmp/dgl", "--output-dir", "/tmp/output",
+      "--weight-residency-ttl", "600", "--params-backend", "disk"]
+    volumes:
+      - sdcpp-models:/models/sdcpp:ro
+    tmpfs: [/tmp]
+    networks: [drivers]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${SDCPP_MEM_LIMIT:-8g}
+
 networks:
   drivers:
     internal: true
@@ -116,3 +143,4 @@ volumes:
   node-data: {}
   ollama-models: {}
   whisper-models: {}
+  sdcpp-models: {}

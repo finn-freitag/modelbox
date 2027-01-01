@@ -55,6 +55,7 @@ type Gateway struct {
 	Log       *slog.Logger
 	Usage     *Usage
 	Queue     *Queue
+	Jobs      *Jobs
 	limiter   *auth.Limiter
 	KeepAlive time.Duration // SSE keep-alive interval (default 15s)
 
@@ -64,7 +65,7 @@ type Gateway struct {
 
 // New returns a gateway.
 func New(c *core.Core, nodes Doer, cfg *config.Config, log *slog.Logger, usage *Usage) *Gateway {
-	g := &Gateway{Core: c, Nodes: nodes, Cfg: cfg, Log: log, Usage: usage, Queue: NewQueue(), limiter: auth.NewLimiter(), KeepAlive: 15 * time.Second, inflight: map[string]int{}}
+	g := &Gateway{Core: c, Nodes: nodes, Cfg: cfg, Log: log, Usage: usage, Queue: NewQueue(), Jobs: NewJobs(), limiter: auth.NewLimiter(), KeepAlive: 15 * time.Second, inflight: map[string]int{}}
 	if c != nil {
 		c.LoadStats = func(id string) (map[string]int, int) {
 			s := g.Queue.Stats(id)
@@ -286,6 +287,9 @@ type bodyFunc func(rt route) (body io.ReadCloser, contentType string, err error)
 func (g *Gateway) post(ctx context.Context, m core.Model, path string, routes []route, body bodyFunc) (*http.Response, error) {
 	set := g.Core.Settings()
 	timeout := time.Duration(set.QueueTimeoutSeconds) * time.Second
+	if isBackground(ctx) {
+		timeout = 0 // nobody waits on the connection: ctx bounds the job
+	}
 	routes = slices.Clone(routes)
 	for {
 		targets := make([]Target, len(routes))

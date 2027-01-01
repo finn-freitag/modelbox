@@ -3,7 +3,7 @@
 // stateless Streamable HTTP (ARCHITECTURE.md §7.3).
 //
 //   - /mcp/{slug}: tools of one model (chat, complete, embed, similarity, ocr,
-//     transcribe – per the template's mcp_tools), each with an "options"
+//     transcribe, generate_image, edit_image – per the template's mcp_tools), each with an "options"
 //     object whose schema carries the model's adjustable options and bounds.
 //   - /mcp: the same tools with a required "model" argument (enum of the
 //     key's usable models supporting the tool) plus list_models.
@@ -42,6 +42,7 @@ import (
 	"github.com/finn-freitag/modelbox/internal/dashboard/gateway"
 	"github.com/finn-freitag/modelbox/internal/dashboard/httpx"
 	"github.com/finn-freitag/modelbox/internal/dashboard/version"
+	"github.com/finn-freitag/modelbox/internal/imageapi"
 )
 
 // Server builds MCP handlers.
@@ -218,6 +219,7 @@ func (s *Server) addListModels(srv *mcp.Server, pi principalInfo) {
 var toolKind = map[string]string{
 	catalog.ToolChat: options.ApplyChat, catalog.ToolComplete: options.ApplyGenerate, catalog.ToolEmbed: options.ApplyEmbed,
 	catalog.ToolSimilarity: options.ApplyEmbed, catalog.ToolOCR: options.ApplyChat, catalog.ToolTranscribe: options.ApplyTranscribe,
+	catalog.ToolGenerateImage: options.ApplyImageGen, catalog.ToolEditImage: options.ApplyImageEdit,
 }
 
 // optionsSchema returns the options property schema filtered to the tool.
@@ -314,6 +316,26 @@ func (s *Server) addTool(srv *mcp.Server, pi principalInfo, tool string, ms []co
 			props["url"] = map[string]any{"type": "string", "format": "uri", "description": "https URL of the audio (fetched by the server)."}
 		}
 		out = map[string]any{"type": "object"}
+	case catalog.ToolGenerateImage:
+		desc = "Create an image from a text description. Takes from a few seconds to several minutes, depending on the hardware."
+		props["prompt"] = map[string]any{"type": "string", "description": "What the image should show."}
+		required = append(required, "prompt")
+		out = imageOutSchema()
+	case catalog.ToolEditImage:
+		desc = "Change an image as described, or create a new one from several images. Takes from a few seconds to several minutes, depending on the hardware."
+		props["prompt"] = map[string]any{"type": "string", "description": "What to change."}
+		props["images"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": gateway.MaxImageInputs,
+			"description": "Base64 images or data URLs (PNG/JPEG/WebP): the one to change, then references."}
+		if allowURL {
+			props["url"] = map[string]any{"type": "string", "format": "uri", "description": "https URL of the image to change (fetched by the server; alternative to images)."}
+		}
+		props["mask"] = map[string]any{"type": "string", "description": "Optional base64 image: only the white areas are redrawn, black ones are kept."}
+		props["keep_unmasked"] = map[string]any{"type": "boolean", "description": "Copy everything outside the mask unchanged from the original (default true with a mask)."}
+		required = append(required, "prompt")
+		if !allowURL {
+			required = append(required, "images")
+		}
+		out = imageOutSchema()
 	default:
 		return
 	}
@@ -325,7 +347,7 @@ func (s *Server) addTool(srv *mcp.Server, pi principalInfo, tool string, ms []co
 		schema["required"] = required
 	}
 	t := &mcp.Tool{Name: tool, Description: desc, InputSchema: schema, OutputSchema: out,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(allowURL && (tool == catalog.ToolOCR || tool == catalog.ToolTranscribe))}}
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(allowURL && slices.Contains([]string{catalog.ToolOCR, catalog.ToolTranscribe, catalog.ToolEditImage}, tool))}}
 	srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return s.call(ctx, pi, tool, ms, aggregate, req.Params.Arguments), nil
 	})
@@ -335,6 +357,11 @@ func ptr[T any](v T) *T { return &v }
 
 func textOutSchema() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}, "usage": map[string]any{"type": "object"}}}
+}
+
+func imageOutSchema() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{"width": map[string]any{"type": "integer"}, "height": map[string]any{"type": "integer"},
+		"seed": map[string]any{"type": "integer", "description": "Repeat the call with this seed to get the same image."}}}
 }
 
 type toolArgs struct {
@@ -351,6 +378,10 @@ type toolArgs struct {
 	Audio     string            `json:"audio"`
 	URL       string            `json:"url"`
 	Filename  string            `json:"filename"`
+
+	Images       []string `json:"images"`
+	Mask         string   `json:"mask"`
+	KeepUnmasked *bool    `json:"keep_unmasked"`
 }
 
 // call executes one tool call. Access is re-checked on every call.
@@ -512,8 +543,53 @@ func (s *Server) run(ctx context.Context, m core.Model, tool string, a *toolArgs
 		}
 		text, _ := out["text"].(string)
 		return result(out, strings.TrimSpace(text)), 0, 0, nil
+	case catalog.ToolGenerateImage, catalog.ToolEditImage:
+		res, err := s.image(ctx, m, tool, a, max)
+		return res, 0, 0, err
 	}
 	return nil, 0, 0, apierr.New(apierr.Validation, "unknown tool")
+}
+
+// image generates or edits images and returns them as image content.
+func (s *Server) image(ctx context.Context, m core.Model, tool string, a *toolArgs, max int64) (*mcp.CallToolResult, error) {
+	in := gateway.ImageInput{Op: imageapi.OpGenerate, Prompt: a.Prompt, Options: a.Options}
+	if tool == catalog.ToolEditImage {
+		in.Op = imageapi.OpEdit
+		if a.URL != "" {
+			if len(a.Images) > 0 {
+				return nil, apierr.New(apierr.Validation, "pass either images or url")
+			}
+			b, err := s.fetch(ctx, a.URL, max)
+			if err != nil {
+				return nil, err
+			}
+			in.Images = append(in.Images, b)
+		}
+		for _, x := range a.Images {
+			b, err := gateway.ImageBytes(x, max)
+			if err != nil {
+				return nil, err
+			}
+			in.Images = append(in.Images, b)
+		}
+		if a.Mask != "" {
+			var err error
+			if in.Mask, err = gateway.ImageBytes(a.Mask, max); err != nil {
+				return nil, err
+			}
+			in.KeepUnmasked = a.KeepUnmasked == nil || *a.KeepUnmasked
+		}
+	}
+	out, err := s.GW.Images(ctx, m, in, nil)
+	if err != nil {
+		return nil, err
+	}
+	res := result(map[string]any{"width": out.Width, "height": out.Height, "seed": out.Seed},
+		fmt.Sprintf("%d image(s), %dx%d, seed %d", len(out.Images), out.Width, out.Height, out.Seed))
+	for _, b := range out.Images {
+		res.Content = append(res.Content, &mcp.ImageContent{Data: b, MIMEType: "image/" + out.Format})
+	}
+	return res, nil
 }
 
 func (s *Server) fetch(ctx context.Context, url string, max int64) ([]byte, error) {

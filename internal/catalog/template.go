@@ -8,8 +8,10 @@
 package catalog
 
 import (
+	"cmp"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/finn-freitag/modelbox/internal/catalog/options"
 )
@@ -18,6 +20,7 @@ import (
 const (
 	DriverOllama     = options.DriverOllama
 	DriverWhisperCPP = options.DriverWhisperCPP
+	DriverSDCPP      = options.DriverSDCPP
 )
 
 // Capability is something a model can do.
@@ -32,10 +35,12 @@ const (
 	CapOCR        Capability = "ocr"
 	CapSTT        Capability = "stt"
 	CapTools      Capability = "tools"
+	CapImageGen   Capability = "image-gen"
+	CapImageEdit  Capability = "image-edit"
 )
 
 // AllCapabilities lists every valid capability.
-var AllCapabilities = []Capability{CapChat, CapCompletion, CapVision, CapEmbeddings, CapOCR, CapSTT, CapTools}
+var AllCapabilities = []Capability{CapChat, CapCompletion, CapVision, CapEmbeddings, CapOCR, CapSTT, CapTools, CapImageGen, CapImageEdit}
 
 // MCP tool names a template can expose.
 const (
@@ -45,10 +50,13 @@ const (
 	ToolSimilarity = "similarity"
 	ToolOCR        = "ocr"
 	ToolTranscribe = "transcribe"
+
+	ToolGenerateImage = "generate_image"
+	ToolEditImage     = "edit_image"
 )
 
 // AllMCPTools lists every valid MCP tool name.
-var AllMCPTools = []string{ToolChat, ToolComplete, ToolEmbed, ToolSimilarity, ToolOCR, ToolTranscribe}
+var AllMCPTools = []string{ToolChat, ToolComplete, ToolEmbed, ToolSimilarity, ToolOCR, ToolTranscribe, ToolGenerateImage, ToolEditImage}
 
 // Template describes one installable model. YAML tags define the template
 // file format, JSON tags the catalog.json / API format.
@@ -76,7 +84,8 @@ type Template struct {
 }
 
 // ModelRef identifies the model artifact. Ollama templates use Name (and
-// optionally Digest); whispercpp templates use URL, SHA256 and Filename.
+// optionally Digest); whispercpp templates use URL, SHA256 and Filename;
+// sdcpp templates use Recipe and Files.
 type ModelRef struct {
 	// Name is the ollama model name, e.g. "gemma4:e4b" or "hf.co/user/repo:Q4_K_M".
 	Name string `yaml:"name,omitempty" json:"name,omitempty"`
@@ -88,10 +97,64 @@ type ModelRef struct {
 	SHA256 string `yaml:"sha256,omitempty" json:"sha256,omitempty"`
 	// Filename is the target file name (no path components).
 	Filename string `yaml:"filename,omitempty" json:"filename,omitempty"`
+	// Recipe is the stable-diffusion.cpp recipe the files belong to, e.g.
+	// "flux2-klein-4b": it defines the parts a model needs and how to run it.
+	Recipe string `yaml:"recipe,omitempty" json:"recipe,omitempty"`
+	// Files are the parts of a model that consists of several downloads.
+	Files []ModelFile `yaml:"files,omitempty" json:"files,omitempty"`
+}
+
+// ModelFile is one part of a multi-file model.
+type ModelFile struct {
+	// Role is the recipe slot the file fills (see SDCPPRoles).
+	Role     string `yaml:"role" json:"role"`
+	URL      string `yaml:"url" json:"url"`
+	SHA256   string `yaml:"sha256" json:"sha256"`
+	Filename string `yaml:"filename" json:"filename"`
+	// Size is the exact size in bytes (0 = unknown). It makes the progress
+	// display and the disk accounting of shared files exact.
+	Size int64 `yaml:"size,omitempty" json:"size,omitempty"`
 }
 
 // IsFile reports whether the reference is a file download (whispercpp).
 func (r ModelRef) IsFile() bool { return r.URL != "" }
+
+// Key is the identity of the model on a node, as drivers report it: the
+// ollama name, the file name or the joined names of all files.
+func (r ModelRef) Key() string {
+	switch {
+	case len(r.Files) > 0:
+		parts := make([][2]string, len(r.Files))
+		for i, f := range r.Files {
+			parts[i] = [2]string{f.Role, f.Filename}
+		}
+		return FileSetKey(parts)
+	case r.IsFile():
+		return r.Filename
+	}
+	return r.Name
+}
+
+// FileSetKey is the identity of a multi-file model given the {role, file
+// name} pairs of its files: the file names joined by "+", the main model
+// first. It does not depend on the order of the files.
+func FileSetKey(files [][2]string) string {
+	rank := func(role string) int {
+		if role == "diffusion_model" || role == "model" {
+			return 0
+		}
+		return 1
+	}
+	files = slices.Clone(files)
+	slices.SortFunc(files, func(a, b [2]string) int {
+		return cmp.Or(cmp.Compare(rank(a[0]), rank(b[0])), cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+	})
+	names := make([]string, len(files))
+	for i, f := range files {
+		names[i] = f[1]
+	}
+	return strings.Join(names, "+")
+}
 
 // Requirements are the resources a deployment reserves on a node.
 type Requirements struct {
@@ -115,7 +178,7 @@ func (t *Template) EffectiveMCPTools() []string {
 
 // MCPToolsFor derives MCP tools from capabilities: chat→chat,
 // completion→complete, embeddings→embed+similarity, ocr→ocr,
-// stt→transcribe. vision and tools add no tool of their own. The result
+// stt→transcribe, image-gen→generate_image, image-edit→edit_image. vision and tools add no tool of their own. The result
 // is in AllMCPTools order.
 func MCPToolsFor(caps []Capability) []string {
 	want := map[string]bool{}
@@ -131,6 +194,10 @@ func MCPToolsFor(caps []Capability) []string {
 			want[ToolOCR] = true
 		case CapSTT:
 			want[ToolTranscribe] = true
+		case CapImageGen:
+			want[ToolGenerateImage] = true
+		case CapImageEdit:
+			want[ToolEditImage] = true
 		}
 	}
 	var out []string
@@ -151,5 +218,6 @@ func (t Template) Clone() Template {
 	c.MCPTools = slices.Clone(t.MCPTools)
 	c.Defaults = maps.Clone(t.Defaults)
 	c.Limits = maps.Clone(t.Limits)
+	c.ModelRef.Files = slices.Clone(t.ModelRef.Files)
 	return c
 }

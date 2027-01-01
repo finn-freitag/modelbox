@@ -19,6 +19,13 @@ describe('buildSnippets', () => {
     expect(ocr[0].code.curl).not.toContain('prompt=')
     expect(buildSnippets({ slug: 'w', capabilities: ['stt'] }, 'h').map((x) => x.id)).toEqual(['openai-transcription', 'native-transcribe'])
   })
+  it('image models', () => {
+    const s = buildSnippets({ slug: 'flux', capabilities: ['image-gen', 'image-edit'] }, 'https://h')
+    expect(s.map((x) => x.id)).toEqual(['openai-image', 'native-image-job', 'native-image-edit'])
+    expect(s[1].code.curl).toContain('Prefer: respond-async')
+    expect(s[1].code.curl).toContain('https://h/api/v1/jobs/$JOB')
+    expect(s[2].code.python).toContain('"keep_unmasked": "true"')
+  })
   it('only uses options the model accepts', () => {
     expect(exampleOptions('chat', ['temperature'])).toEqual({ temperature: 0.2 })
     expect(exampleOptions('chat', [])).toEqual({ temperature: 0.2, num_ctx: 8192 })
@@ -42,5 +49,7 @@ describe('nodeSetupCommands', () => {
     expect(c).toContain('MODELBOX_NODE_DASHBOARD=dash.example.com:7443')
     expect(c).toContain('docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d')
     expect(nodeSetupCommands('t', 'e')).toContain('docker compose up -d')
+    expect(nodeSetupCommands('t', 'e')).not.toContain('sdcpp')
+    expect(nodeSetupCommands('t', 'e', 'none', true)).toContain('COMPOSE_PROFILES=images')
   })
 })

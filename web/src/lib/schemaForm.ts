@@ -60,7 +60,7 @@ export interface OptionField {
   group: OptionGroup
 }
 
-export type OptionGroup = 'sampling' | 'output' | 'context' | 'runtime' | 'audio' | 'advanced'
+export type OptionGroup = 'sampling' | 'output' | 'context' | 'runtime' | 'audio' | 'image' | 'advanced'
 
 export const GROUP_LABELS: Record<OptionGroup, string> = {
   sampling: 'Sampling',
@@ -68,6 +68,7 @@ export const GROUP_LABELS: Record<OptionGroup, string> = {
   context: 'Context & memory',
   runtime: 'Runtime & hardware',
   audio: 'Transcription',
+  image: 'Image',
   advanced: 'Advanced',
 }
 
@@ -102,9 +103,31 @@ const GROUP_OF: Record<string, OptionGroup> = {
   main_gpu: 'runtime',
   num_thread: 'runtime',
   use_mmap: 'runtime',
+  width: 'image',
+  height: 'image',
+  n: 'image',
+  steps: 'image',
+  cfg_scale: 'image',
+  distilled_guidance: 'image',
+  negative_prompt: 'image',
+  strength: 'image',
+  sampler: 'image',
+  scheduler: 'image',
+  flow_shift: 'image',
+  max_megapixels: 'runtime',
+  vae_tiling: 'runtime',
+  output_format: 'output',
+  output_compression: 'output',
 }
 
 const ORDER = [
+  'width',
+  'height',
+  'n',
+  'steps',
+  'cfg_scale',
+  'negative_prompt',
+  'strength',
   'temperature',
   'num_ctx',
   'num_predict',
@@ -313,7 +336,7 @@ export function formatValue(v: unknown): string {
 
 /** Groups fields in display order, skipping empty groups. */
 export function groupFields(fields: OptionField[]): [OptionGroup, OptionField[]][] {
-  const order: OptionGroup[] = ['sampling', 'output', 'context', 'audio', 'runtime', 'advanced']
+  const order: OptionGroup[] = ['image', 'sampling', 'output', 'context', 'audio', 'runtime', 'advanced']
   return order.map((g) => [g, fields.filter((f) => f.group === g)] as [OptionGroup, OptionField[]]).filter(([, l]) => l.length > 0)
 }
 

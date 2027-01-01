@@ -1,5 +1,6 @@
 // Package drivers defines the interface between the node agent and AI
-// backends ("drivers": ollama, whisper.cpp) plus a registry of driver
+// backends ("drivers": ollama, whisper.cpp,
+// stable-diffusion.cpp) plus a registry of driver
 // factories.
 //
 // Implementations live in sub-packages (drivers/ollama, drivers/whispercpp)
@@ -18,6 +19,7 @@ package drivers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -29,6 +31,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gopkg.in/yaml.v3"
 
+	"github.com/finn-freitag/modelbox/internal/catalog"
 	modelboxv1 "github.com/finn-freitag/modelbox/internal/proto/modelbox/v1"
 )
 
@@ -38,15 +41,53 @@ type Deployment = modelboxv1.Deployment
 // ModelKey returns the driver-level identity of d's model: the ollama name
 // or the file name. Deployments with equal keys share one installed model,
 // which the agent uses for reference counting before calling Remove.
-// It returns "" if d has no model reference.
+// A model of several files is identified by all of them (catalog.FileSetKey);
+// see ArtifactKeys for the parts. It returns "" if d has no model reference.
 func ModelKey(d *Deployment) string {
 	switch r := d.GetModelRef().GetRef().(type) {
 	case *modelboxv1.ModelRef_Ollama:
 		return r.Ollama.GetName()
 	case *modelboxv1.ModelRef_File:
 		return r.File.GetFilename()
+	case *modelboxv1.ModelRef_Files:
+		parts := make([][2]string, 0, len(r.Files.GetFiles()))
+		for _, f := range r.Files.GetFiles() {
+			parts = append(parts, [2]string{f.GetRole(), f.GetFilename()})
+		}
+		return catalog.FileSetKey(parts)
 	}
 	return ""
+}
+
+// SDCPPFile is the path of a part of an image model below the driver's models
+// dir, which is also its identity and sd-server's id for it.
+func SDCPPFile(f *modelboxv1.FileModel) string {
+	return catalog.SDCPPRoles[f.GetRole()] + "/" + f.GetFilename()
+}
+
+// ArtifactKeys returns what is stored on the node for d, as reported by List:
+// the ModelKey, or every file of a model that consists of several. Artifacts
+// are shared between deployments and removed with the last one.
+func ArtifactKeys(d *Deployment) []string {
+	if set := d.GetModelRef().GetFiles(); set != nil {
+		out := make([]string, 0, len(set.GetFiles()))
+		for _, f := range set.GetFiles() {
+			out = append(out, SDCPPFile(f))
+		}
+		return out
+	}
+	if k := ModelKey(d); k != "" {
+		return []string{k}
+	}
+	return nil
+}
+
+// WriteError writes the node's JSON error format {"error": "...", "code": "..."}.
+func WriteError(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code})
 }
 
 // ProgressFunc reports download progress in bytes; total is 0 if unknown.

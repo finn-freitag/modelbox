@@ -1644,7 +1644,7 @@ type Deployment struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Deployment UUID.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Driver name: "ollama" or "whispercpp".
+	// Driver name: "ollama", "whispercpp" or "sdcpp".
 	Driver     string      `protobuf:"bytes,2,opt,name=driver,proto3" json:"driver,omitempty"`
 	ModelRef   *ModelRef   `protobuf:"bytes,3,opt,name=model_ref,json=modelRef,proto3" json:"model_ref,omitempty"`
 	LoadParams *LoadParams `protobuf:"bytes,4,opt,name=load_params,json=loadParams,proto3" json:"load_params,omitempty"`
@@ -1755,6 +1755,7 @@ type ModelRef struct {
 	//
 	//	*ModelRef_Ollama
 	//	*ModelRef_File
+	//	*ModelRef_Files
 	Ref           isModelRef_Ref `protobuf_oneof:"ref"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1815,6 +1816,15 @@ func (x *ModelRef) GetFile() *FileModel {
 	return nil
 }
 
+func (x *ModelRef) GetFiles() *FileSet {
+	if x != nil {
+		if x, ok := x.Ref.(*ModelRef_Files); ok {
+			return x.Files
+		}
+	}
+	return nil
+}
+
 type isModelRef_Ref interface {
 	isModelRef_Ref()
 }
@@ -1827,9 +1837,15 @@ type ModelRef_File struct {
 	File *FileModel `protobuf:"bytes,2,opt,name=file,proto3,oneof"`
 }
 
+type ModelRef_Files struct {
+	Files *FileSet `protobuf:"bytes,3,opt,name=files,proto3,oneof"`
+}
+
 func (*ModelRef_Ollama) isModelRef_Ref() {}
 
 func (*ModelRef_File) isModelRef_Ref() {}
+
+func (*ModelRef_Files) isModelRef_Ref() {}
 
 type OllamaModel struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1892,7 +1908,12 @@ type FileModel struct {
 	// Lowercase hex sha256 of the file; mandatory.
 	Sha256 string `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
 	// Target file name inside the driver's models dir (no path components).
-	Filename      string `protobuf:"bytes,3,opt,name=filename,proto3" json:"filename,omitempty"`
+	Filename string `protobuf:"bytes,3,opt,name=filename,proto3" json:"filename,omitempty"`
+	// Part of the model the file holds ("diffusion_model", "vae", ...); only
+	// in a FileSet.
+	Role string `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
+	// Exact size; 0 = unknown.
+	SizeBytes     int64 `protobuf:"varint,5,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1948,6 +1969,76 @@ func (x *FileModel) GetFilename() string {
 	return ""
 }
 
+func (x *FileModel) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *FileModel) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+// FileSet is a model made of several files (sdcpp: diffusion model, text
+// encoder, VAE). Files with the same role and name are shared between the
+// deployments of a node.
+type FileSet struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Files []*FileModel           `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
+	// Name of the backend's recipe that says how the files work together.
+	Recipe        string `protobuf:"bytes,2,opt,name=recipe,proto3" json:"recipe,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileSet) Reset() {
+	*x = FileSet{}
+	mi := &file_modelbox_v1_node_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileSet) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileSet) ProtoMessage() {}
+
+func (x *FileSet) ProtoReflect() protoreflect.Message {
+	mi := &file_modelbox_v1_node_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileSet.ProtoReflect.Descriptor instead.
+func (*FileSet) Descriptor() ([]byte, []int) {
+	return file_modelbox_v1_node_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *FileSet) GetFiles() []*FileModel {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *FileSet) GetRecipe() string {
+	if x != nil {
+		return x.Recipe
+	}
+	return ""
+}
+
 // LoadParams are load-time settings applied when the agent warms up / loads
 // the model. Unset fields use driver defaults. Request-time options are not
 // part of the control plane; the dashboard sends them with each inference
@@ -1971,7 +2062,7 @@ type LoadParams struct {
 
 func (x *LoadParams) Reset() {
 	*x = LoadParams{}
-	mi := &file_modelbox_v1_node_proto_msgTypes[24]
+	mi := &file_modelbox_v1_node_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1983,7 +2074,7 @@ func (x *LoadParams) String() string {
 func (*LoadParams) ProtoMessage() {}
 
 func (x *LoadParams) ProtoReflect() protoreflect.Message {
-	mi := &file_modelbox_v1_node_proto_msgTypes[24]
+	mi := &file_modelbox_v1_node_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1996,7 +2087,7 @@ func (x *LoadParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadParams.ProtoReflect.Descriptor instead.
 func (*LoadParams) Descriptor() ([]byte, []int) {
-	return file_modelbox_v1_node_proto_rawDescGZIP(), []int{24}
+	return file_modelbox_v1_node_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *LoadParams) GetNumCtx() int32 {
@@ -2066,7 +2157,7 @@ type Requirements struct {
 
 func (x *Requirements) Reset() {
 	*x = Requirements{}
-	mi := &file_modelbox_v1_node_proto_msgTypes[25]
+	mi := &file_modelbox_v1_node_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2078,7 +2169,7 @@ func (x *Requirements) String() string {
 func (*Requirements) ProtoMessage() {}
 
 func (x *Requirements) ProtoReflect() protoreflect.Message {
-	mi := &file_modelbox_v1_node_proto_msgTypes[25]
+	mi := &file_modelbox_v1_node_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2091,7 +2182,7 @@ func (x *Requirements) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Requirements.ProtoReflect.Descriptor instead.
 func (*Requirements) Descriptor() ([]byte, []int) {
-	return file_modelbox_v1_node_proto_rawDescGZIP(), []int{25}
+	return file_modelbox_v1_node_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Requirements) GetRamBytes() int64 {
@@ -2244,18 +2335,25 @@ const file_modelbox_v1_node_proto_rawDesc = "" +
 	"templateId\x12\x12\n" +
 	"\x04slug\x18\x06 \x01(\tR\x04slug\x12\x1a\n" +
 	"\brevision\x18\a \x01(\x04R\brevision\x12=\n" +
-	"\frequirements\x18\b \x01(\v2\x19.modelbox.v1.RequirementsR\frequirements\"s\n" +
+	"\frequirements\x18\b \x01(\v2\x19.modelbox.v1.RequirementsR\frequirements\"\xa1\x01\n" +
 	"\bModelRef\x122\n" +
 	"\x06ollama\x18\x01 \x01(\v2\x18.modelbox.v1.OllamaModelH\x00R\x06ollama\x12,\n" +
-	"\x04file\x18\x02 \x01(\v2\x16.modelbox.v1.FileModelH\x00R\x04fileB\x05\n" +
+	"\x04file\x18\x02 \x01(\v2\x16.modelbox.v1.FileModelH\x00R\x04file\x12,\n" +
+	"\x05files\x18\x03 \x01(\v2\x14.modelbox.v1.FileSetH\x00R\x05filesB\x05\n" +
 	"\x03ref\"9\n" +
 	"\vOllamaModel\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\tR\x06digest\"Q\n" +
+	"\x06digest\x18\x02 \x01(\tR\x06digest\"\x84\x01\n" +
 	"\tFileModel\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\x12\x1a\n" +
-	"\bfilename\x18\x03 \x01(\tR\bfilename\"\xc4\x03\n" +
+	"\bfilename\x18\x03 \x01(\tR\bfilename\x12\x12\n" +
+	"\x04role\x18\x04 \x01(\tR\x04role\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x05 \x01(\x03R\tsizeBytes\"O\n" +
+	"\aFileSet\x12,\n" +
+	"\x05files\x18\x01 \x03(\v2\x16.modelbox.v1.FileModelR\x05files\x12\x16\n" +
+	"\x06recipe\x18\x02 \x01(\tR\x06recipe\"\xc4\x03\n" +
 	"\n" +
 	"LoadParams\x12\x1c\n" +
 	"\anum_ctx\x18\x01 \x01(\x05H\x00R\x06numCtx\x88\x01\x01\x12\x1c\n" +
@@ -2315,7 +2413,7 @@ func file_modelbox_v1_node_proto_rawDescGZIP() []byte {
 }
 
 var file_modelbox_v1_node_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_modelbox_v1_node_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_modelbox_v1_node_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_modelbox_v1_node_proto_goTypes = []any{
 	(DeploymentPhase)(0),          // 0: modelbox.v1.DeploymentPhase
 	(*EnrollRequest)(nil),         // 1: modelbox.v1.EnrollRequest
@@ -2342,10 +2440,11 @@ var file_modelbox_v1_node_proto_goTypes = []any{
 	(*ModelRef)(nil),              // 22: modelbox.v1.ModelRef
 	(*OllamaModel)(nil),           // 23: modelbox.v1.OllamaModel
 	(*FileModel)(nil),             // 24: modelbox.v1.FileModel
-	(*LoadParams)(nil),            // 25: modelbox.v1.LoadParams
-	(*Requirements)(nil),          // 26: modelbox.v1.Requirements
-	nil,                           // 27: modelbox.v1.LoadParams.ExtraEntry
-	(*timestamppb.Timestamp)(nil), // 28: google.protobuf.Timestamp
+	(*FileSet)(nil),               // 25: modelbox.v1.FileSet
+	(*LoadParams)(nil),            // 26: modelbox.v1.LoadParams
+	(*Requirements)(nil),          // 27: modelbox.v1.Requirements
+	nil,                           // 28: modelbox.v1.LoadParams.ExtraEntry
+	(*timestamppb.Timestamp)(nil), // 29: google.protobuf.Timestamp
 }
 var file_modelbox_v1_node_proto_depIdxs = []int32{
 	5,  // 0: modelbox.v1.AgentMessage.hello:type_name -> modelbox.v1.Hello
@@ -2367,26 +2466,28 @@ var file_modelbox_v1_node_proto_depIdxs = []int32{
 	0,  // 16: modelbox.v1.DeploymentStatus.phase:type_name -> modelbox.v1.DeploymentPhase
 	11, // 17: modelbox.v1.Heartbeat.loaded_models:type_name -> modelbox.v1.LoadedModel
 	8,  // 18: modelbox.v1.Heartbeat.drivers:type_name -> modelbox.v1.DriverInfo
-	28, // 19: modelbox.v1.LoadedModel.expires_at:type_name -> google.protobuf.Timestamp
+	29, // 19: modelbox.v1.LoadedModel.expires_at:type_name -> google.protobuf.Timestamp
 	20, // 20: modelbox.v1.Welcome.limits:type_name -> modelbox.v1.Limits
 	21, // 21: modelbox.v1.Welcome.deployments:type_name -> modelbox.v1.Deployment
 	21, // 22: modelbox.v1.Apply.deployment:type_name -> modelbox.v1.Deployment
 	20, // 23: modelbox.v1.SetLimits.limits:type_name -> modelbox.v1.Limits
 	22, // 24: modelbox.v1.Deployment.model_ref:type_name -> modelbox.v1.ModelRef
-	25, // 25: modelbox.v1.Deployment.load_params:type_name -> modelbox.v1.LoadParams
-	26, // 26: modelbox.v1.Deployment.requirements:type_name -> modelbox.v1.Requirements
+	26, // 25: modelbox.v1.Deployment.load_params:type_name -> modelbox.v1.LoadParams
+	27, // 26: modelbox.v1.Deployment.requirements:type_name -> modelbox.v1.Requirements
 	23, // 27: modelbox.v1.ModelRef.ollama:type_name -> modelbox.v1.OllamaModel
 	24, // 28: modelbox.v1.ModelRef.file:type_name -> modelbox.v1.FileModel
-	27, // 29: modelbox.v1.LoadParams.extra:type_name -> modelbox.v1.LoadParams.ExtraEntry
-	1,  // 30: modelbox.v1.Enrollment.Enroll:input_type -> modelbox.v1.EnrollRequest
-	3,  // 31: modelbox.v1.Control.Connect:input_type -> modelbox.v1.AgentMessage
-	2,  // 32: modelbox.v1.Enrollment.Enroll:output_type -> modelbox.v1.EnrollResponse
-	4,  // 33: modelbox.v1.Control.Connect:output_type -> modelbox.v1.DashboardMessage
-	32, // [32:34] is the sub-list for method output_type
-	30, // [30:32] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	25, // 29: modelbox.v1.ModelRef.files:type_name -> modelbox.v1.FileSet
+	24, // 30: modelbox.v1.FileSet.files:type_name -> modelbox.v1.FileModel
+	28, // 31: modelbox.v1.LoadParams.extra:type_name -> modelbox.v1.LoadParams.ExtraEntry
+	1,  // 32: modelbox.v1.Enrollment.Enroll:input_type -> modelbox.v1.EnrollRequest
+	3,  // 33: modelbox.v1.Control.Connect:input_type -> modelbox.v1.AgentMessage
+	2,  // 34: modelbox.v1.Enrollment.Enroll:output_type -> modelbox.v1.EnrollResponse
+	4,  // 35: modelbox.v1.Control.Connect:output_type -> modelbox.v1.DashboardMessage
+	34, // [34:36] is the sub-list for method output_type
+	32, // [32:34] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_modelbox_v1_node_proto_init() }
@@ -2412,15 +2513,16 @@ func file_modelbox_v1_node_proto_init() {
 	file_modelbox_v1_node_proto_msgTypes[21].OneofWrappers = []any{
 		(*ModelRef_Ollama)(nil),
 		(*ModelRef_File)(nil),
+		(*ModelRef_Files)(nil),
 	}
-	file_modelbox_v1_node_proto_msgTypes[24].OneofWrappers = []any{}
+	file_modelbox_v1_node_proto_msgTypes[25].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_modelbox_v1_node_proto_rawDesc), len(file_modelbox_v1_node_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   27,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

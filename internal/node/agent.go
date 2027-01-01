@@ -25,6 +25,7 @@ import (
 
 	"github.com/finn-freitag/modelbox/internal/drivers"
 	"github.com/finn-freitag/modelbox/internal/drivers/ollama"
+	_ "github.com/finn-freitag/modelbox/internal/drivers/sdcpp"      // register driver
 	_ "github.com/finn-freitag/modelbox/internal/drivers/whispercpp" // register driver
 	"github.com/finn-freitag/modelbox/internal/pki"
 	modelboxv1 "github.com/finn-freitag/modelbox/internal/proto/modelbox/v1"

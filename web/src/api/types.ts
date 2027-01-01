@@ -6,10 +6,10 @@ import type { JSONSchema, Limits } from '../lib/schemaForm'
 export type Role = 'user' | 'installer' | 'admin'
 export const ROLES: Role[] = ['user', 'installer', 'admin']
 
-export type Capability = 'chat' | 'completion' | 'vision' | 'embeddings' | 'ocr' | 'stt' | 'tools'
-export const CAPABILITIES: Capability[] = ['chat', 'completion', 'vision', 'tools', 'embeddings', 'ocr', 'stt']
+export type Capability = 'chat' | 'completion' | 'vision' | 'embeddings' | 'ocr' | 'stt' | 'tools' | 'image-gen' | 'image-edit'
+export const CAPABILITIES: Capability[] = ['chat', 'completion', 'vision', 'tools', 'embeddings', 'ocr', 'stt', 'image-gen', 'image-edit']
 
-export type Driver = 'ollama' | 'whispercpp'
+export type Driver = 'ollama' | 'whispercpp' | 'sdcpp'
 
 export type ErrorCode =
   | 'unauthorized'
@@ -134,6 +134,36 @@ export interface ModelRef {
   url?: string
   sha256?: string
   filename?: string
+  /** Image models: recipe of stable-diffusion.cpp and the files it is made of. */
+  recipe?: string
+  files?: ModelFile[]
+}
+
+export interface ModelFile {
+  role: string
+  url: string
+  sha256: string
+  filename: string
+  size?: number
+}
+
+/** A background image job (Prefer: respond-async). */
+export interface ImageJob {
+  id: string
+  model: string
+  operation: 'generate' | 'edit'
+  status: 'queued' | 'running' | 'done' | 'failed' | 'canceled'
+  progress?: { stage?: string; completed?: number; total?: number; image?: number; elapsed_ms?: number }
+  error?: { code: string; message: string }
+  result?: ImageResult
+}
+
+export interface ImageResult {
+  images: { b64_json: string; media_type: string }[]
+  width: number
+  height: number
+  seed: number
+  timings: { total_ms: number }
 }
 
 export interface Requirements {

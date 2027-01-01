@@ -1208,6 +1208,181 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/images/generate:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelImageGenerate
+      summary: Create images from text (capability `image-gen`, stable-diffusion.cpp).
+      parameters:
+        - name: Prefer
+          in: header
+          description: |
+            `respond-async` starts a background job and answers 202 at once. Recommended for the web and for slow
+            hardware: a normal request ends with an error when it exceeds `MODELBOX_INFERENCE_TIMEOUT` (default 10
+            minutes) or the timeout of a proxy in between.
+          schema: { type: string, examples: [respond-async] }
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              additionalProperties: false
+              properties:
+                prompt: { type: string, minLength: 1, maxLength: 32768 }
+                options: { $ref: "#/components/schemas/OptionValues" }
+      responses:
+        "200":
+          description: The images.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageResponse" }
+        "202":
+          description: "Accepted as a background job (`Prefer: respond-async`)."
+          headers:
+            Location: { description: URL of the job, schema: { type: string } }
+            Preference-Applied: { schema: { type: string, const: respond-async } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageJob" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/models/{slug}/images/edit:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    post:
+      tags: [models]
+      operationId: modelImageEdit
+      summary: Change an image, optionally only inside a mask (capability `image-edit`).
+      description: |
+        The first image is the one to change, up to three more are references. The result has the size of the first
+        image, rounded to multiples of 16 and limited by the model's `max_megapixels`, unless `width`/`height` are set.
+        Accepts PNG, JPEG and WebP of at most 16 megapixels. The camera orientation in EXIF data is not applied: turn
+        such photos upright first.
+
+        White areas of `mask` are redrawn, black ones are kept; it is scaled to the image if necessary. Models redraw
+        the kept areas with small differences. `keep_unmasked` copies them from the original instead: the result then
+        has the exact size of the original (output formats `png` and `jpeg`).
+      parameters:
+        - name: Prefer
+          in: header
+          description: |
+            `respond-async` starts a background job and answers 202 at once. Recommended for the web and for slow
+            hardware: a normal request ends with an error when it exceeds `MODELBOX_INFERENCE_TIMEOUT` (default 10
+            minutes) or the timeout of a proxy in between.
+          schema: { type: string, examples: [respond-async] }
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image, prompt]
+              properties:
+                image:
+                  type: array
+                  description: Repeat the field for references.
+                  minItems: 1
+                  maxItems: 4
+                  items: { type: string, format: binary }
+                mask: { type: string, format: binary }
+                prompt: { type: string }
+                keep_unmasked: { type: boolean, default: false }
+                options: { type: string, description: JSON object of options. }
+          application/json:
+            schema:
+              type: object
+              required: [images, prompt]
+              additionalProperties: false
+              properties:
+                images:
+                  type: array
+                  description: Base64 or data URLs.
+                  minItems: 1
+                  maxItems: 4
+                  items: { type: string }
+                mask: { type: string, description: Base64 or data URL. }
+                prompt: { type: string }
+                keep_unmasked: { type: boolean, default: false }
+                options: { $ref: "#/components/schemas/OptionValues" }
+      responses:
+        "200":
+          description: The images.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageResponse" }
+        "202":
+          description: "Accepted as a background job (`Prefer: respond-async`)."
+          headers:
+            Location: { description: URL of the job, schema: { type: string } }
+            Preference-Applied: { schema: { type: string, const: respond-async } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageJob" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/jobs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [models]
+      operationId: getJob
+      summary: State, progress and result of a background job.
+      description: |
+        Only the API key (or web session's user) that started a job can see it. Results are kept in memory for 10
+        minutes, less when many large results pile up. A restart of the dashboard loses all jobs.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The job.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageJob" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [models]
+      operationId: deleteJob
+      summary: Cancel a job, or delete its result.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+        - sessionCookie: []
+      responses:
+        "204": { description: Cancelled and deleted. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   # -------------------------------------------------------------------------
   # OpenAI-compatible API
@@ -1341,6 +1516,78 @@ paths:
         "401": { $ref: "#/components/responses/OpenAIError" }
         "403": { $ref: "#/components/responses/OpenAIError" }
         "404": { $ref: "#/components/responses/OpenAIError" }
+        "429": { $ref: "#/components/responses/OpenAIError" }
+        "502": { $ref: "#/components/responses/OpenAIError" }
+        "503": { $ref: "#/components/responses/OpenAIError" }
+  /v1/images/generations:
+    post:
+      tags: [openai]
+      operationId: openaiImageGenerations
+      summary: OpenAI image generation.
+      description: |
+        `quality`, `style`, `moderation` and `user` are accepted and ignored. Not supported and rejected: `stream`,
+        `response_format: url` and `background: transparent`.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenAIImageRequest" }
+      responses:
+        "200":
+          description: The images as base64.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIImagesResponse" }
+        "400": { $ref: "#/components/responses/OpenAIError" }
+        "401": { $ref: "#/components/responses/OpenAIError" }
+        "403": { $ref: "#/components/responses/OpenAIError" }
+        "404": { $ref: "#/components/responses/OpenAIError" }
+        "413": { $ref: "#/components/responses/OpenAIError" }
+        "429": { $ref: "#/components/responses/OpenAIError" }
+        "502": { $ref: "#/components/responses/OpenAIError" }
+        "503": { $ref: "#/components/responses/OpenAIError" }
+  /v1/images/edits:
+    post:
+      tags: [openai]
+      operationId: openaiImageEdits
+      summary: OpenAI image editing.
+      description: |
+        As in OpenAI's API the fully transparent areas of `mask` are redrawn (the native endpoint uses white areas
+        instead). Without `size` the result has the size of the first image.
+      security:
+        - bearerKey: []
+        - apiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/OpenAIImageRequest"
+                - type: object
+                  required: [image]
+                  properties:
+                    image:
+                      type: array
+                      description: "Also accepted as `image[]`. The first one is changed, the others are references."
+                      minItems: 1
+                      maxItems: 4
+                      items: { type: string, format: binary }
+                    mask: { type: string, format: binary }
+      responses:
+        "200":
+          description: The images as base64.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIImagesResponse" }
+        "400": { $ref: "#/components/responses/OpenAIError" }
+        "401": { $ref: "#/components/responses/OpenAIError" }
+        "403": { $ref: "#/components/responses/OpenAIError" }
+        "404": { $ref: "#/components/responses/OpenAIError" }
+        "413": { $ref: "#/components/responses/OpenAIError" }
         "429": { $ref: "#/components/responses/OpenAIError" }
         "502": { $ref: "#/components/responses/OpenAIError" }
         "503": { $ref: "#/components/responses/OpenAIError" }
@@ -1814,22 +2061,125 @@ components:
         api_key: { $ref: "#/components/schemas/ApiKey" }
         secret: { type: string, description: "The full key `mbx_...`. Shown once." }
 
+    # ---------------------------------------------------------------- images
+    ImageResult:
+      type: object
+      required: [images, width, height, seed, timings]
+      properties:
+        images:
+          type: array
+          items:
+            type: object
+            required: [b64_json, media_type]
+            properties:
+              b64_json: { type: string, contentEncoding: base64 }
+              media_type: { type: string, enum: [image/png, image/jpeg, image/webp] }
+        width: { type: integer }
+        height: { type: integer }
+        seed: { type: integer, format: int64, description: "The seed that was used; repeat it for the same image." }
+        timings:
+          type: object
+          properties:
+            total_ms: { type: integer }
+    ImageResponse:
+      allOf:
+        - $ref: "#/components/schemas/ImageResult"
+        - type: object
+          required: [model, created_at]
+          properties:
+            model: { type: string }
+            created_at: { type: string, format: date-time }
+    ImageJob:
+      type: object
+      required: [id, model, operation, status, created_at]
+      properties:
+        id: { type: string }
+        model: { type: string }
+        operation: { type: string, enum: [generate, edit] }
+        status: { type: string, enum: [queued, running, done, failed, canceled] }
+        progress:
+          type: object
+          description: Only while running.
+          properties:
+            stage: { type: string, description: "Name of the current step, e.g. `sampling`; other names may be added." }
+            completed: { type: integer }
+            total: { type: integer, description: Absent = unknown. }
+            image: { type: integer, description: Number of the image being made. }
+            elapsed_ms: { type: integer }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        error:
+          type: object
+          description: Only when failed.
+          properties:
+            code: { type: string }
+            message: { type: string }
+        result: { $ref: "#/components/schemas/ImageResult" }
+    OpenAIImageRequest:
+      type: object
+      required: [model, prompt]
+      properties:
+        model: { type: string }
+        prompt: { type: string, minLength: 1 }
+        n: { type: integer, minimum: 1 }
+        size: { type: string, description: "`auto` or `<width>x<height>`", examples: [1024x1024] }
+        output_format: { type: string, enum: [png, jpeg, webp] }
+        output_compression: { type: integer }
+        response_format: { type: string, enum: [b64_json] }
+        seed: { type: integer, description: modelbox extension. }
+        negative_prompt: { type: string, description: modelbox extension. }
+        options: { $ref: "#/components/schemas/OptionValues" }
+    OpenAIImagesResponse:
+      type: object
+      required: [created, data]
+      properties:
+        created: { type: integer }
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              b64_json: { type: string, contentEncoding: base64 }
+        output_format: { type: string }
+        size: { type: string }
+        background: { type: string, const: opaque }
+        seed: { type: integer, format: int64 }
+
     # ---------------------------------------------------------------- catalog
     Capability:
       type: string
-      enum: [chat, completion, vision, embeddings, ocr, stt, tools]
+      enum: [chat, completion, vision, embeddings, ocr, stt, tools, image-gen, image-edit]
     Driver:
       type: string
-      enum: [ollama, whispercpp]
+      enum: [ollama, whispercpp, sdcpp]
     ModelRef:
       type: object
-      description: "ollama: `name` (+ optional `digest`); whispercpp: `url`, `sha256`, `filename`."
+      description: "ollama: `name` (+ optional `digest`); whispercpp: `url`, `sha256`, `filename`; sdcpp: `recipe` and `files`."
       properties:
         name: { type: string, examples: ["gemma4:e4b", "hf.co/user/repo:Q4_K_M"] }
         digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
         url: { type: string, format: uri }
         sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
         filename: { type: string }
+        recipe: { type: string, description: Name of a stable-diffusion.cpp recipe, examples: [flux2-klein-4b] }
+        files:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: The files of the recipe, one per role. Deployments on a node share equal files.
+          items:
+            type: object
+            required: [role, url, sha256, filename]
+            properties:
+              role:
+                type: string
+                enum: [model, diffusion_model, high_noise_diffusion_model, uncond_diffusion_model, clip_l, clip_g, t5xxl, llm, llm_vision, clip_vision, vae, tae, tokenizer]
+              url: { type: string, format: uri }
+              sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+              filename: { type: string, description: Ends in .safetensors or .gguf (.json for a tokenizer). }
+              size: { type: integer, format: int64, description: "Exact size in bytes; 0 or absent = unknown." }
     Requirements:
       type: object
       required: [ram_bytes, disk_bytes]
@@ -1972,7 +2322,7 @@ components:
         name: { type: string, maxLength: 100 }
         description: { type: string, maxLength: 2000 }
         model_ref:
-          description: "ollama: name from registry.ollama.ai or `hf.co/<user>/<repo>[:quant]`; whispercpp: huggingface.co https URL + mandatory sha256 + filename."
+          description: "ollama: name from registry.ollama.ai or `hf.co/<user>/<repo>[:quant]`; whispercpp: huggingface.co https URL + mandatory sha256 + filename; sdcpp: recipe + files from huggingface.co."
           $ref: "#/components/schemas/ModelRef"
         capabilities:
           type: array

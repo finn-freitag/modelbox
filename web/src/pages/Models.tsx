@@ -5,7 +5,7 @@ import { useModels } from '../api/hooks'
 import { CAPABILITIES } from '../api/types'
 import type { Capability, ModelInfo } from '../api/types'
 import { useAuth } from '../auth'
-import { CapBadges, capabilityLabel, ChipSelect, Empty, ErrorBox, ModelStatus, PageHead, SkeletonGrid } from '../components/ui'
+import { CapBadges, capabilityLabel, ChipSelect, driverLabel, Empty, ErrorBox, ModelStatus, PageHead, SkeletonGrid } from '../components/ui'
 
 export function Models() {
   const { can } = useAuth()
@@ -87,7 +87,7 @@ function ModelCard({ m }: { m: ModelInfo }) {
       {m.description && <p className="muted clamp-2">{m.description}</p>}
       <div className="card-foot">
         <CapBadges caps={m.capabilities} />
-        <span className="muted small">{m.driver === 'whispercpp' ? 'whisper.cpp' : 'Ollama'}</span>
+        <span className="muted small">{driverLabel(m.driver)}</span>
       </div>
     </Link>
   )

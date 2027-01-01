@@ -4,7 +4,7 @@ import { ArrowLeft, KeyRound } from 'lucide-react'
 import { useInfo, useModel } from '../api/hooks'
 import type { ModelDetail } from '../api/types'
 import { Playground } from '../components/Playground'
-import { Badge, Card, CapBadges, CodeBlock, CopyField, ErrorBox, InlineCode, ModelStatus, PageHead, Segmented, Skeleton, Tabs } from '../components/ui'
+import { Badge, Card, CapBadges, CodeBlock, CopyField, driverLabel, ErrorBox, InlineCode, ModelStatus, PageHead, Segmented, Skeleton, Tabs } from '../components/ui'
 import { boundsText, describeSchema, formatValue } from '../lib/schemaForm'
 import type { OptionField } from '../lib/schemaForm'
 import { buildSnippets, KEY_ENV, mcpConfig } from '../lib/snippets'
@@ -104,7 +104,7 @@ function Endpoints({ m }: { m: ModelDetail }) {
       <div className="between wrap gap-sm">
         <span className="row gap-sm wrap">
           <CapBadges caps={m.capabilities} />
-          <span className="muted small">{m.driver === 'whispercpp' ? 'whisper.cpp' : 'Ollama'}</span>
+          <span className="muted small">{driverLabel(m.driver)}</span>
           {m.license && <span className="muted small">License: {m.license}</span>}
         </span>
         <Link to="/keys?new=1" className="btn btn-sm">

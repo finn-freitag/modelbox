@@ -1,0 +1,36 @@
+# Verified 2027-01-01: see templates/README.md for the checklist.
+id: z-image-turbo
+name: "Z-Image-Turbo (Q4_K)"
+vendor: "Alibaba Tongyi (GGUF by stable-diffusion.cpp)"
+description: >-
+  Creates realistic pictures from text with 9 steps. Better looking results and more readable English
+  and Chinese text in pictures than FLUX.2 klein 4B at a similar size, but it cannot edit pictures and
+  ignores negative prompts. A GPU with 8 GB or more is recommended; on a CPU a picture takes many
+  minutes.
+license: Apache-2.0
+license_url: https://huggingface.co/Tongyi-MAI/Z-Image-Turbo
+capabilities: [image-gen]
+driver: sdcpp
+# download size: 6696836004 bytes; the text encoder is the same file as in flux2-klein-4b
+model_ref:
+  recipe: z-image-turbo
+  files:
+    - role: diffusion_model
+      url: https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/c61c0e422dc8b541b7548cf33a4ef8302b0f8085/z_image_turbo-Q4_K.gguf
+      sha256: "14b375ab4f226bc5378f68f37e899ef3c2242b8541e61e2bc1aff40976086fbd"
+      filename: z_image_turbo-Q4_K.gguf
+      size: 3864250304
+    - role: llm
+      url: https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf
+      sha256: "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a"
+      filename: Qwen3-4B-Q4_K_M.gguf
+      size: 2497281312
+    - role: vae
+      url: https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors
+      sha256: "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+      filename: flux1-ae.safetensors
+      size: 335304388
+requirements: { ram: 8G, disk: 7G, vram: 0, prefers_gpu: true }
+defaults: { width: 1024, height: 1024, steps: 9, cfg_scale: 1, max_megapixels: 2 }
+limits: { steps: { max: 20 }, n: { max: 4 } }
+tags: [image, gpu-recommended]

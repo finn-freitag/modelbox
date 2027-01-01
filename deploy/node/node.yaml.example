@@ -47,3 +47,8 @@ drivers:
     models_dir: /models/whisper        # where the agent stores model files
     server_models_dir: /models/whisper # same directory as seen by whisper-server
     max_download_size: 4G
+  # sdcpp:                     # image models (stable-diffusion.cpp's sd-server)
+  #   url: http://sdcpp:8368    # a host name must be allowed: sd-server --cors-origins http://sdcpp:8368
+  #   models_dir: /models/sdcpp # must be the --model-dir of sd-server
+  #   max_download_size: 48G    # per file
+  #   unload_after: 10m         # keep equal to --weight-residency-ttl

@@ -13,6 +13,8 @@
 #   BUILD=0       use existing images (ghcr.io/finn-freitag/modelbox-*:$TAG)
 #   TAG           image tag used for the two modelbox images (default e2e)
 #   KEEP=1        do not run "docker compose down -v" at the end (prints credentials)
+#   IMAGES=1      also test image generation and editing (stable-diffusion.cpp with
+#                 FLUX.2 klein 4B: 5.4 GB download, needs 7 GB of free RAM)
 #   PERF=0        skip the gateway-overhead / time-to-first-token measurement
 #   PERF_ROUNDS   timed requests per path (default 7, median is used)
 #   PERF_MAX_OVERHEAD  allowed gateway overhead in percent (default 5)
@@ -35,6 +37,7 @@ TAG=${TAG:-e2e}
 BUILD=${BUILD:-1}
 KEEP=${KEEP:-0}
 PERF=${PERF:-1}
+IMAGES=${IMAGES:-0}
 WORK=${E2E_WORK:-$(mktemp -d "${TMPDIR:-/tmp}/modelbox-e2e.XXXXXX")}
 BASE="http://localhost:$PORT"
 JAR="$WORK/cookies"
@@ -179,6 +182,11 @@ OLLAMA_MEM_LIMIT=${OLLAMA_MEM_LIMIT:-2g}
 WHISPER_MEM_LIMIT=${WHISPER_MEM_LIMIT:-1g}
 WHISPER_THREADS=${WHISPER_THREADS:-2}
 ENV
+WANT_DRIVERS='["ollama","whispercpp"]'
+if [[ "$IMAGES" == 1 ]]; then
+	WANT_DRIVERS='["ollama","sdcpp","whispercpp"]'
+	printf 'COMPOSE_PROFILES=images\nMODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp\n' >>"$WORK/.env"
+fi
 chmod 600 "$WORK/.env"
 # compose needs the env file even for "down": remove a previous run of this project.
 compose down -v --remove-orphans >/dev/null 2>&1 || true
@@ -229,7 +237,7 @@ node_online() { mgmt GET /api/v1/nodes && [[ "$STATUS" == 200 ]] && jq -e '[.nod
 wait_for "node online" 180 node_online
 NODE_ID=$(jbody '.nodes[0].id')
 check "node is named local-node" jq -e '.nodes[0].name == "local-node"' "$WORK/body"
-check "node reports ollama + whispercpp healthy" jq -e '[.nodes[0].drivers[] | select(.healthy) | .name] | sort == ["ollama","whispercpp"]' "$WORK/body"
+check "node reports its drivers healthy" jq -e --argjson want "$WANT_DRIVERS" '[.nodes[0].drivers[] | select(.healthy) | .name] | sort == $want' "$WORK/body"
 mgmt GET /api/v1/enroll-tokens
 check "bootstrap token consumed" jq -e '[.enroll_tokens[] | select(.bootstrap and .used_at != null)] | length == 1' "$WORK/body"
 
@@ -605,6 +613,45 @@ check "ollama still has smollm2 (still deployed)" bash -c "${DOCKER:-docker} com
 check "whisper model file deleted" bash -c "! ${DOCKER:-docker} compose -p $PROJECT -f $ROOT/docker-compose.yml --env-file $WORK/.env exec -T whisper ls /models/whisper | grep -q tiny"
 keyreq "$KEY" POST /v1/embeddings '{"model":"all-minilm-22m","input":"x"}'
 expect "removed model is gone from /v1" 404
+
+# ------------------------------------------------------------------ images
+
+if [[ "$IMAGES" == 1 ]]; then
+	log "images (flux2-klein-4b, CPU)"
+	mgmt GET /api/v1/settings
+	mgmt PUT /api/v1/settings "$(jq -c '.default_ram_overcommit = 2' "$WORK/body")" # other models are idle
+	expect "allow RAM overcommit" 200
+	mgmt POST /api/v1/deployments '{"template_id":"flux2-klein-4b"}'
+	expect "deploy flux2-klein-4b" 201
+	[[ "$STATUS" == 201 ]] || die "cannot continue without flux2-klein-4b"
+	IMG_DEP=$(jbody .id)
+	wait_for "flux2-klein-4b ready" 3600 dep_ready "$IMG_DEP"
+	keyreq "$KEY" POST /v1/images/generations '{"model":"flux2-klein-4b","prompt":"a red apple on a white table, photo","size":"256x256","seed":1}'
+	expect "image generation (OpenAI API)" 200
+	jbody '.data[0].b64_json' | base64 -d >"$WORK/apple.png"
+	check "image is a PNG of 256x256" bash -c "head -c 24 '$WORK/apple.png' | xxd -p | tr -d '\n' | grep -q '^89504e470d0a1a0a.*0000010000000100$'"
+
+	# Edit as a background job.
+	STATUS=$(curl -sS -o "$WORK/body" -w '%{http_code}' "$BASE/api/v1/models/flux2-klein-4b/images/edit" -H "Authorization: Bearer $KEY" \
+		-H 'Prefer: respond-async' -F "image=@$WORK/apple.png" -F 'prompt=make the apple green' -F 'options={"seed":1}')
+	expect "image edit accepted as background job" 202
+	JOB=$(jbody .id)
+	job_done() {
+		keyreq "$KEY" GET "/api/v1/jobs/$JOB"
+		[[ "$(jbody .status)" == failed ]] && die "image job failed: $(jbody .error.message)"
+		[[ "$(jbody .status)" == done ]]
+	}
+	wait_for "image edit done" 900 job_done
+	jbody '.result.images[0].b64_json' | base64 -d >"$WORK/apple-green.png"
+	check "edited image is a PNG" bash -c "head -c 8 '$WORK/apple-green.png' | xxd -p | grep -qx 89504e470d0a1a0a"
+	keyreq "$KEY" DELETE "/api/v1/jobs/$JOB"
+	expect "delete the job" 204
+	if [[ "$KEEP" != 1 ]]; then
+		mgmt DELETE "/api/v1/deployments/$IMG_DEP"
+		wait_for "flux2-klein-4b removed" 120 gone "$IMG_DEP"
+		check "image model files deleted" bash -c "! ${DOCKER:-docker} compose -p $PROJECT -f $ROOT/docker-compose.yml --env-file $WORK/.env exec -T sdcpp find /models/sdcpp -type f | grep -q ."
+	fi
+fi
 
 mgmt GET /api/v1/audit
 check "audit log has deploy entries" jq -e '[.entries[].action] | any(test("deploy"))' "$WORK/body"

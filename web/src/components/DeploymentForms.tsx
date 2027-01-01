@@ -396,6 +396,13 @@ export function DeployDialog({ template, onClose }: { template?: TemplateDetail;
 const OLLAMA_NAME_RE = /^(?:hf\.co\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?|[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)?(?::[A-Za-z0-9._-]+)?)$/
 const HF_URL_RE = /^https:\/\/huggingface\.co\/[^?#\s]+\.(bin|gguf)$/
 const SHA_RE = /^[0-9a-f]{64}$/
+const PART_URL_RE = /^https:\/\/huggingface\.co\/[^?#\s]+\.(safetensors|gguf|json)$/
+const RECIPE_RE = /^[a-z0-9][a-z0-9._-]*$/
+/** Slots of stable-diffusion.cpp recipes (internal/catalog SDCPPRoles). */
+const PART_ROLES = ['diffusion_model', 'llm', 'llm_vision', 'vae', 'model', 'clip_l', 'clip_g', 't5xxl', 'clip_vision', 'high_noise_diffusion_model', 'uncond_diffusion_model', 'tae', 'tokenizer']
+const IMAGE_CAPS: Capability[] = ['image-gen', 'image-edit']
+type Part = { role: string; url: string; sha: string }
+const partName = (url: string) => url.trim().split('/').pop() ?? ''
 
 function useCustomModelState() {
   const [driver, setDriver] = useState<Driver>('ollama')
@@ -403,6 +410,13 @@ function useCustomModelState() {
   const [url, setUrl] = useState('')
   const [sha, setSha] = useState('')
   const [caps, setCaps] = useState<Capability[]>(['chat'])
+  const [recipe, setRecipe] = useState('')
+  const [parts, setParts] = useState<Part[]>([
+    { role: 'diffusion_model', url: '', sha: '' },
+    { role: 'llm', url: '', sha: '' },
+    { role: 'vae', url: '', sha: '' },
+  ])
+  const [imageCaps, setImageCaps] = useState<Capability[]>(['image-gen'])
   const [ram, setRam] = useState('4G')
   const [disk, setDisk] = useState('4G')
   const [vram, setVram] = useState('')
@@ -414,6 +428,16 @@ function useCustomModelState() {
       ? !OLLAMA_NAME_RE.test(name.trim())
         ? 'Enter an Ollama model name such as qwen3:4b or hf.co/user/repo:Q4_K_M'
         : undefined
+      : driver === 'sdcpp'
+        ? !RECIPE_RE.test(recipe.trim())
+          ? 'Enter the name of a stable-diffusion.cpp recipe such as z-image-turbo'
+          : new Set(parts.map((p) => p.role)).size !== parts.length
+            ? 'Every role can only be used once'
+            : parts.some((p) => !PART_URL_RE.test(p.url.trim()) || !SHA_RE.test(p.sha.trim().toLowerCase()))
+              ? 'Every file needs a https://huggingface.co/… URL of a .safetensors or .gguf file and its SHA-256 checksum'
+              : imageCaps.length === 0
+                ? 'Select at least one capability'
+                : undefined
       : !HF_URL_RE.test(url.trim())
         ? 'Enter a https://huggingface.co/… URL of a .bin or .gguf file'
         : !SHA_RE.test(sha.trim().toLowerCase())
@@ -422,18 +446,64 @@ function useCustomModelState() {
   const sizeErr = parseBytes(ram) === null || parseBytes(disk) === null || (vram !== '' && parseBytes(vram) === null) ? 'Sizes must look like 4G, 512M or 1.5GiB' : undefined
   const value: CustomModel = {
     driver,
-    name: driver === 'ollama' ? name.trim() : filename,
-    model_ref: driver === 'ollama' ? { name: name.trim() } : { url: url.trim(), sha256: sha.trim().toLowerCase(), filename },
-    capabilities: driver === 'whispercpp' ? ['stt'] : caps,
+    name: driver === 'ollama' ? name.trim() : driver === 'sdcpp' ? recipe.trim() : filename,
+    model_ref:
+      driver === 'ollama'
+        ? { name: name.trim() }
+        : driver === 'sdcpp'
+          ? { recipe: recipe.trim(), files: parts.map((p) => ({ role: p.role, url: p.url.trim(), sha256: p.sha.trim().toLowerCase(), filename: partName(p.url) })) }
+          : { url: url.trim(), sha256: sha.trim().toLowerCase(), filename },
+    capabilities: driver === 'whispercpp' ? ['stt'] : driver === 'sdcpp' ? imageCaps : caps,
     requirements: { ram: parseBytes(ram) ?? 0, disk: parseBytes(disk) ?? 0, ...(vram ? { vram: parseBytes(vram) ?? 0 } : {}), prefers_gpu: gpu },
-    ...(prompt.trim() ? { system_prompt: prompt.trim() } : {}),
+    ...(driver === 'ollama' && prompt.trim() ? { system_prompt: prompt.trim() } : {}),
   }
   return {
+    recipe, setRecipe, parts, setParts, imageCaps, setImageCaps,
     driver, setDriver, name, setName, url, setUrl, sha, setSha, caps, setCaps, ram, setRam, disk, setDisk, vram, setVram, gpu, setGpu, prompt, setPrompt,
     value,
-    displayName: (driver === 'ollama' ? name.split('/').pop()?.replace(':', '-') : filename.replace(/\.(bin|gguf)$/, '')) ?? '',
+    displayName: (driver === 'ollama' ? name.split('/').pop()?.replace(':', '-') : driver === 'sdcpp' ? recipe.trim() : filename.replace(/\.(bin|gguf)$/, '')) ?? '',
     error: error ?? (caps.length === 0 && driver === 'ollama' ? 'Select at least one capability' : sizeErr),
   }
+}
+
+function ImageModelFields({ st }: { st: ReturnType<typeof useCustomModelState> }) {
+  const set = (i: number, p: Partial<Part>) => st.setParts((l) => l.map((x, k) => (k === i ? { ...x, ...p } : x)))
+  return (
+    <>
+      <Field label="Recipe" hint="Name of a built-in recipe of stable-diffusion.cpp. It says which files the model consists of.">
+        <input className="mono" value={st.recipe} spellCheck={false} onChange={(e) => st.setRecipe(e.target.value)} placeholder="z-image-turbo" />
+      </Field>
+      <Field label="Capabilities">
+        <ChipSelect label="Capabilities" options={IMAGE_CAPS} value={st.imageCaps} onChange={st.setImageCaps} render={capabilityLabel} />
+      </Field>
+      {st.parts.map((p, i) => (
+        <fieldset key={i} className="stack model-part">
+          <legend className="sr-only">File {i + 1}</legend>
+          <div className="row gap-xs">
+            <select aria-label="Role of the file" value={p.role} onChange={(e) => set(i, { role: e.target.value })}>
+              {PART_ROLES.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+            {st.parts.length > 1 && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => st.setParts((l) => l.filter((_, k) => k !== i))}>
+                Remove
+              </button>
+            )}
+          </div>
+          <input className="mono" aria-label="File URL" spellCheck={false} value={p.url} onChange={(e) => set(i, { url: e.target.value })} placeholder="https://huggingface.co/<user>/<repo>/resolve/<commit>/<file>.gguf" />
+          <input className="mono" aria-label="SHA-256" spellCheck={false} value={p.sha} onChange={(e) => set(i, { sha: e.target.value })} placeholder="SHA-256 (64 hex characters)" />
+        </fieldset>
+      ))}
+      {st.parts.length < 8 && (
+        <div>
+          <button type="button" className="btn btn-sm" onClick={() => st.setParts((l) => [...l, { role: PART_ROLES.find((r) => !l.some((p) => p.role === r)) ?? 'vae', url: '', sha: '' }])}>
+            Add file
+          </button>
+        </div>
+      )}
+    </>
+  )
 }
 
 function CustomModelFields({ st, allowed }: { st: ReturnType<typeof useCustomModelState>; allowed: boolean }) {
@@ -448,6 +518,7 @@ function CustomModelFields({ st, allowed }: { st: ReturnType<typeof useCustomMod
         options={[
           { id: 'ollama', label: 'Ollama model' },
           { id: 'whispercpp', label: 'Whisper (whisper.cpp)' },
+          { id: 'sdcpp', label: 'Image model (stable-diffusion.cpp)' },
         ]}
       />
       {st.driver === 'ollama' ? (
@@ -456,7 +527,7 @@ function CustomModelFields({ st, allowed }: { st: ReturnType<typeof useCustomMod
             <input className="mono" value={st.name} spellCheck={false} onChange={(e) => st.setName(e.target.value)} placeholder="hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M" />
           </Field>
           <Field label="Capabilities">
-            <ChipSelect label="Capabilities" options={CAPABILITIES.filter((c) => c !== 'stt')} value={st.caps} onChange={st.setCaps} render={capabilityLabel} />
+            <ChipSelect label="Capabilities" options={CAPABILITIES.filter((c) => c !== 'stt' && !IMAGE_CAPS.includes(c))} value={st.caps} onChange={st.setCaps} render={capabilityLabel} />
           </Field>
           {st.caps.includes('ocr') && (
             <Field label="Fixed OCR prompt (optional)">
@@ -464,6 +535,8 @@ function CustomModelFields({ st, allowed }: { st: ReturnType<typeof useCustomMod
             </Field>
           )}
         </>
+      ) : st.driver === 'sdcpp' ? (
+        <ImageModelFields st={st} />
       ) : (
         <>
           <Field label="Model file URL" hint="https://huggingface.co/… pointing to a ggml .bin or .gguf file (pin a commit instead of main).">

@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router'
 import { ArrowLeft, ExternalLink, Rocket } from 'lucide-react'
 import { useTemplate } from '../api/hooks'
 import { DeployDialog } from '../components/DeployDialog'
-import { Badge, Card, CapBadges, Dl, ErrorBox, PageHead, Skeleton } from '../components/ui'
+import { Badge, Card, CapBadges, Dl, driverLabel, ErrorBox, PageHead, Skeleton } from '../components/ui'
 import { formatBytes } from '../lib/format'
 import { formatValue } from '../lib/schemaForm'
 
@@ -113,10 +113,12 @@ export function TemplatePage() {
           <Card title="Source">
             <Dl
               items={[
-                ['Driver', d.driver === 'whispercpp' ? 'whisper.cpp' : 'Ollama'],
+                ['Driver', driverLabel(d.driver)],
                 ...(ref.name ? ([['Model', <code key="n">{ref.name}</code>]] as [string, React.ReactNode][]) : []),
                 ...(ref.digest ? ([['Digest', <code key="d" className="break">{ref.digest}</code>]] as [string, React.ReactNode][]) : []),
                 ...(ref.url ? ([['File', <code key="u" className="break">{ref.filename}</code>]] as [string, React.ReactNode][]) : []),
+                ...(ref.recipe ? ([['Recipe', <code key="r">{ref.recipe}</code>]] as [string, React.ReactNode][]) : []),
+                ...(ref.files ?? []).map((f): [string, React.ReactNode] => [f.role, <code key={f.role} className="break" title={`SHA-256 ${f.sha256}`}>{f.filename}</code>]),
                 ...(ref.sha256 ? ([['SHA-256', <code key="s" className="break">{ref.sha256}</code>]] as [string, React.ReactNode][]) : []),
                 [
                   'License',

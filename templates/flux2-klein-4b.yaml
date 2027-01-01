@@ -1,0 +1,37 @@
+# Verified 2027-01-01: see templates/README.md for the checklist.
+id: flux2-klein-4b
+name: "FLUX.2 klein 4B (Q4_K_M)"
+vendor: "Black Forest Labs (GGUF by Unsloth)"
+description: >-
+  Small all-round image model: creates pictures from text and edits existing ones, also with a mask or
+  with further reference pictures. Needs only 4 steps, so it is the fastest image model here and the
+  only one that is usable without a GPU (several minutes per 1024x1024 picture on a CPU, seconds on a
+  GPU). Follows simple prompts well; larger models are better at long prompts, text in pictures and
+  fine details.
+license: Apache-2.0
+license_url: https://huggingface.co/black-forest-labs/FLUX.2-klein-4B
+capabilities: [image-gen, image-edit]
+driver: sdcpp
+# download size: 5351111508 bytes
+model_ref:
+  recipe: flux2-klein-4b
+  files:
+    - role: diffusion_model
+      url: https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508/flux-2-klein-4b-Q4_K_M.gguf
+      sha256: "0b25d143c8469b342bc5af3bce92b783bf6b0636d285f7b2f75e38af63af9a15"
+      filename: flux-2-klein-4b-Q4_K_M.gguf
+      size: 2604311104
+    - role: llm
+      url: https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf
+      sha256: "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a"
+      filename: Qwen3-4B-Q4_K_M.gguf
+      size: 2497281312
+    - role: vae
+      url: https://huggingface.co/black-forest-labs/FLUX.2-small-decoder/resolve/a3efc24f613ef42d9428af62fdbd6f5fd8856c4a/full_encoder_small_decoder.safetensors
+      sha256: "ea4273f02d1fafbf8e1d1c2cf6018ed8748652eb0bf34f2dd91171f16f15ab62"
+      filename: flux2-full-encoder-small-decoder.safetensors
+      size: 249519092
+requirements: { ram: 8G, disk: 5500M, vram: 0, prefers_gpu: true }
+defaults: { width: 1024, height: 1024, steps: 4, cfg_scale: 1, max_megapixels: 2 }
+limits: { steps: { max: 20 }, n: { max: 4 } }
+tags: [image, small, cpu-ok, recommended]

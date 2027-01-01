@@ -1,17 +1,19 @@
 import { useMemo, useRef, useState } from 'react'
-import { FileAudio, ImagePlus, Loader2, Paperclip, RotateCcw, Send, Square, Upload, X } from 'lucide-react'
+import { FileAudio, ImagePlus, Loader2, Paperclip, RotateCcw, Send, Square, X } from 'lucide-react'
 import { modelPost } from '../api/client'
 import type { ModelDetail, NativeChatChunk, NativeEmbedResponse, NativeMessage, NativeOCRResponse, Timings, TranscriptionResponse, Usage } from '../api/types'
 import { buildOptions, describeSchema } from '../lib/schemaForm'
 import type { RawValue } from '../lib/schemaForm'
 import { readNDJSON } from '../lib/sse'
 import { cosine, fileToBase64 } from '../lib/vector'
-import { errorMessage, formatBytes } from '../lib/format'
+import { errorMessage } from '../lib/format'
+import { FilePick } from './FilePick'
+import { ImagePane } from './ImagePane'
 import { OptionsForm } from './OptionsForm'
 import { Badge, CopyButton, Field, Segmented } from './ui'
 import { useToast } from './toast'
 
-type Mode = 'chat' | 'embed' | 'ocr' | 'stt'
+type Mode = 'chat' | 'embed' | 'ocr' | 'stt' | 'image-gen' | 'image-edit'
 
 export function Playground({ model }: { model: ModelDetail }) {
   const caps = model.capabilities
@@ -21,12 +23,20 @@ export function Playground({ model }: { model: ModelDetail }) {
     if (caps.includes('ocr')) m.push({ id: 'ocr', label: 'OCR' })
     if (caps.includes('embeddings')) m.push({ id: 'embed', label: 'Embeddings' })
     if (caps.includes('stt')) m.push({ id: 'stt', label: 'Transcription' })
+    if (caps.includes('image-gen')) m.push({ id: 'image-gen', label: 'Create' })
+    if (caps.includes('image-edit')) m.push({ id: 'image-edit', label: 'Edit' })
     return m
   }, [caps])
   const [mode, setMode] = useState<Mode>(modes[0]?.id ?? 'chat')
-  const fields = useMemo(() => describeSchema(model.options_schema), [model.options_schema])
+  const [toEdit, setToEdit] = useState<{ blob: Blob } | null>(null)
+  // strength only exists for edits; the API rejects it otherwise.
+  const fields = useMemo(() => describeSchema(model.options_schema).filter((f) => mode !== 'image-gen' || f.name !== 'strength'), [model.options_schema, mode])
   const [raw, setRaw] = useState<Record<string, RawValue>>({})
   const { options, errors } = buildOptions(fields, raw)
+  const editImage = (blob: Blob) => {
+    setToEdit({ blob })
+    setMode('image-edit')
+  }
   const invalid = Object.keys(errors).length > 0
 
   if (modes.length === 0) return <p className="muted">This model has no capability that the playground supports.</p>
@@ -42,6 +52,14 @@ export function Playground({ model }: { model: ModelDetail }) {
         {mode === 'embed' && <EmbedPane model={model} options={options} invalid={invalid} />}
         {mode === 'ocr' && <OcrPane model={model} options={options} invalid={invalid} />}
         {mode === 'stt' && <SttPane model={model} options={options} invalid={invalid} />}
+        {/* Both stay mounted, so that switching does not lose images or cancel a job. */}
+        {(['image-gen', 'image-edit'] as const)
+          .filter((c) => caps.includes(c))
+          .map((c) => (
+            <div key={c} className="image-pane" hidden={mode !== c}>
+              <ImagePane model={model} options={options} invalid={invalid} edit={c === 'image-edit'} start={c === 'image-edit' ? toEdit : null} onEdit={caps.includes('image-edit') ? editImage : undefined} />
+            </div>
+          ))}
       </div>
       <aside className="playground-side card" aria-label="Request options">
         <div className="between">
@@ -332,39 +350,6 @@ function EmbedPane({ model, options, invalid }: PaneProps) {
           </code>
         </div>
       )}
-    </div>
-  )
-}
-
-function FilePick({ accept, file, onFile, icon, label }: { accept: string; file: File | null; onFile: (f: File | null) => void; icon: React.ReactNode; label: string }) {
-  const ref = useRef<HTMLInputElement>(null)
-  const [drag, setDrag] = useState(false)
-  return (
-    <div
-      className={`dropzone ${drag ? 'dropzone-on' : ''}`}
-      onDragOver={(e) => {
-        e.preventDefault()
-        setDrag(true)
-      }}
-      onDragLeave={() => setDrag(false)}
-      onDrop={(e) => {
-        e.preventDefault()
-        setDrag(false)
-        onFile(e.dataTransfer.files[0] ?? null)
-      }}
-    >
-      <input ref={ref} type="file" accept={accept} hidden onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
-      {icon}
-      {file ? (
-        <span>
-          <strong>{file.name}</strong> <span className="muted">({formatBytes(file.size)})</span>
-        </span>
-      ) : (
-        <span className="muted">Drop a file here or</span>
-      )}
-      <button type="button" className="btn btn-sm" onClick={() => ref.current?.click()}>
-        <Upload size={14} /> {file ? 'Choose another' : label}
-      </button>
     </div>
   )
 }

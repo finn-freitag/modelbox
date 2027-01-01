@@ -239,8 +239,9 @@ func (a *API) native(h inferHandler) http.Handler {
 			httpx.WriteError(w, r, a.Log, err)
 			return
 		}
-		defer release()
-		r = r.WithContext(gateway.WithCaller(r.Context(), res.p))
+		ctx, finish := gateway.WithSlot(gateway.WithCaller(r.Context(), res.p), release)
+		defer finish()
+		r = r.WithContext(ctx)
 		inferenceBodyDeadline(w, r)
 		h(w, r, res.p, limit)
 	})

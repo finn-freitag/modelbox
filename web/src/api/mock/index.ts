@@ -4,7 +4,7 @@
 // anything else = user.
 import { ApiError } from '../client'
 import type { Method } from '../client'
-import type {
+import type { ImageJob,
   ApiKey,
   ApiKeyCreate,
   ApiKeyUpdate,
@@ -576,6 +576,16 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
   }
   if (method === 'GET' && path === '/usage') return ok(usageResponse(need('user'), q))
 
+  if ((r = m(/^\/jobs\/([^/]+)$/))) {
+    const j = imageJobs.get(r[1])
+    if (!j) fail(404, 'not_found', 'job not found')
+    if (method === 'DELETE') {
+      imageJobs.delete(r[1])
+      return ok(undefined)
+    }
+    return ok(j())
+  }
+
   fail(404, 'not_found', `mock: no route for ${method} ${path}`)
 }
 
@@ -583,6 +593,35 @@ export async function mockRequest<T>(method: Method, fullPath: string, body?: un
 
 const SAMPLE_REPLY =
   'Sure! Here is a short overview:\n\n1. **modelbox** runs local AI models on your own hardware.\n2. Every model gets an OpenAI-compatible endpoint, a native API and an MCP server.\n3. Access is controlled with scoped API keys.\n\nLet me know if you want more detail.'
+
+/** Mock image jobs: id → current state. */
+const imageJobs = new Map<string, () => ImageJob>()
+
+function startImageJob(slug: string, operation: 'generate' | 'edit', b: Record<string, unknown>): ImageJob {
+  const id = `job_mock${imageJobs.size + 1}${Date.now()}`
+  const o = (typeof b.options === 'string' ? JSON.parse(b.options) : (b.options ?? {})) as Record<string, number>
+  const [width, height] = [o.width ?? 1024, o.height ?? 1024]
+  const t0 = Date.now()
+  const c = document.createElement('canvas')
+  c.width = width
+  c.height = height
+  const ctx = c.getContext('2d')!
+  const g = ctx.createLinearGradient(0, 0, width, height)
+  g.addColorStop(0, '#5b6ee1')
+  g.addColorStop(1, '#e58a6b')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, width, height)
+  const base = { id, model: slug, operation }
+  const state = (): ImageJob => {
+    const s = (Date.now() - t0) / 1000
+    if (s < 1) return { ...base, status: 'queued' }
+    if (s < 5) return { ...base, status: 'running', progress: { stage: 'sampling', completed: Math.floor(s) - 1, total: 4, image: 1 } }
+    const b64_json = c.toDataURL('image/png').split(',')[1]
+    return { ...base, status: 'done', result: { images: [{ b64_json, media_type: 'image/png' }], width, height, seed: o.seed ?? 42, timings: { total_ms: 5000 } } }
+  }
+  imageJobs.set(id, state)
+  return state()
+}
 
 export async function mockInference(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
   await delay(300)
@@ -594,7 +633,7 @@ export async function mockInference(path: string, body: unknown, signal?: AbortS
   if (d.status.phase !== 'ready') return Response.json({ error: `model is not ready (${d.status.phase})`, code: 'unavailable' }, { status: 503 })
   const b = (body instanceof FormData ? Object.fromEntries(body.entries()) : body) as Record<string, unknown>
   const action = path.split('/').pop()
-  if (action === 'chat' || action === 'generate') {
+  if (action === 'chat' || (action === 'generate' && !path.endsWith('/images/generate'))) {
     const enc = new TextEncoder()
     const words = SAMPLE_REPLY.split(/(?<=\s)/)
     if (!b.stream) return Response.json({ model: slug, message: { role: 'assistant', content: SAMPLE_REPLY }, done_reason: 'stop', usage: { prompt_tokens: 42, completion_tokens: words.length, total_tokens: 42 + words.length } })
@@ -611,6 +650,8 @@ export async function mockInference(path: string, body: unknown, signal?: AbortS
     })
     return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } })
   }
+  if (path.endsWith('/images/generate') || path.endsWith('/images/edit'))
+    return Response.json(startImageJob(slug, path.endsWith('/edit') ? 'edit' : 'generate', b), { status: 202 })
   if (action === 'embed') {
     const inputs = Array.isArray(b.input) ? b.input : [b.input]
     const dims = Number((b.options as Record<string, unknown> | undefined)?.dimensions ?? 1024)

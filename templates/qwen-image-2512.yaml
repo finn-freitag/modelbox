@@ -1,0 +1,35 @@
+# Verified 2027-01-01: see templates/README.md for the checklist.
+id: qwen-image-2512
+name: "Qwen-Image-2512 (Q4_K_M)"
+vendor: "Alibaba Qwen (GGUF by Unsloth)"
+description: >-
+  Large model (20B) for creating pictures from text. Follows long, detailed prompts closely and is very
+  good at text, posters and layouts. Slow: it needs about 20 steps with two passes each, so a GPU with
+  16 GB or more is strongly recommended. Cannot edit pictures; use Qwen-Image-Edit-2511 for that.
+license: Apache-2.0
+license_url: https://huggingface.co/Qwen/Qwen-Image-2512
+capabilities: [image-gen]
+driver: sdcpp
+# download size: 18236453958 bytes; text encoder and VAE are the same files as in qwen-image-edit-2511
+model_ref:
+  recipe: qwen-image
+  files:
+    - role: diffusion_model
+      url: https://huggingface.co/unsloth/Qwen-Image-2512-GGUF/resolve/899597deea5b6e8593a021684b4571e06b59ebea/qwen-image-2512-Q4_K_M.gguf
+      sha256: "134aa66a4cb27b46e7528486a37d87736a03e48cea6ba88e5de2068543ec6bcc"
+      filename: qwen-image-2512-Q4_K_M.gguf
+      size: 13299575328
+    - role: llm
+      url: https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf
+      sha256: "d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503"
+      filename: Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf
+      size: 4683072384
+    - role: vae
+      url: https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors
+      sha256: "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
+      filename: qwen_image_vae.safetensors
+      size: 253806246
+requirements: { ram: 20G, disk: 19G, vram: 0, prefers_gpu: true }
+defaults: { width: 1328, height: 1328, steps: 20, cfg_scale: 4, max_megapixels: 3 }
+limits: { steps: { max: 60 }, n: { max: 4 } }
+tags: [image, large, gpu-recommended]

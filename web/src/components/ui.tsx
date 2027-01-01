@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AlertTriangle, Check, Copy, Loader2, X } from 'lucide-react'
-import type { Capability, Phase } from '../api/types'
+import type { Capability, Driver, Phase } from '../api/types'
 import { errorMessage, formatBytes, percent } from '../lib/format'
 
 // ------------------------------------------------------------------ layout
@@ -336,7 +336,12 @@ const capLabel: Record<Capability, string> = {
   ocr: 'OCR',
   stt: 'Speech-to-text',
   tools: 'Tools',
+  'image-gen': 'Image generation',
+  'image-edit': 'Image editing',
 }
+const drvLabel: Record<Driver, string> = { ollama: 'Ollama', whispercpp: 'whisper.cpp', sdcpp: 'stable-diffusion.cpp' }
+export const driverLabel = (d: Driver) => drvLabel[d] ?? d
+
 export const capabilityLabel = (c: Capability) => capLabel[c] ?? c
 
 export function CapBadges({ caps }: { caps: Capability[] }) {

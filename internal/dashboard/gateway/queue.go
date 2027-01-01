@@ -109,10 +109,11 @@ func newTarget(d *store.Deployment, n core.ModelNode, overcommit float64) Target
 
 // parallel is how many requests the backend processes at once: the node's
 // effective num_parallel (admin limit, else the node's reported
-// OLLAMA_NUM_PARALLEL, else 1). whisper-server transcribes one file at a time.
+// OLLAMA_NUM_PARALLEL, else 1). whisper-server and sd-server work on one request at a
+// time.
 func parallel(d *store.Deployment, n *store.Node) int {
 	switch {
-	case d.Driver == "whispercpp":
+	case oneModel(d.Driver):
 		return 1
 	case n.Limits.NumParallel > 0:
 		return int(n.Limits.NumParallel)

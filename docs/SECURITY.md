@@ -26,9 +26,9 @@ notes. Only the latest release is supported with security fixes.
 | Authenticated user / leaked API key | Valid key or session of a non-admin | Server-side authorization on every request (key scope ∩ owner's current grants, roles re-evaluated per request, event streams re-validated); keys can be scoped to models and surfaces, expire, be rate limited and revoked; default rate (120/min) and concurrency (4) limits per key; options validated against schema and bounds; deployment-level options (context size, GPU/CPU/batch settings, keep-alive) cannot be changed per request unless the deployment allows it; plain users see no node topology, creators or other users' grants |
 | Leaked admin API key (scope `manage`) | Management API as the admin | Cannot create users, change roles, set passwords, re-enable users, change settings, create keys or enrollment tokens (interactive session required; so no rogue node can be enrolled with it), so it cannot be turned into a persistent interactive account; revoke the key to end all access including its event streams |
 | Malicious website in a user's browser | Can make the browser send requests | SameSite=Lax HttpOnly cookie, `X-Modelbox-CSRF` header + Origin check on every cookie-authenticated unsafe request, MCP Origin check, strict CSP (no inline script), API keys never in URLs |
-| Malicious or compromised catalog source | Serves templates via `MODELBOX_CATALOG_URLS` | https only, strict validation, download hosts restricted to `registry.ollama.ai` / `huggingface.co`; whisper files require sha256, Ollama templates pin digests; the embedded catalog is the trusted baseline |
+| Malicious or compromised catalog source | Serves templates via `MODELBOX_CATALOG_URLS` | https only, strict validation, download hosts restricted to `registry.ollama.ai` / `huggingface.co`; whisper and image model files require sha256 (image models only as GGUF or safetensors, which cannot carry code), Ollama templates pin digests; the embedded catalog is the trusted baseline |
 | Compromised node | Full control of one node host | It can see and alter traffic for models scheduled on it, but cannot impersonate the dashboard (CA key never leaves the dashboard), cannot reach other nodes, and is cut off by revocation (checked on every connection, every 30 s on a live control stream and on every inference request). Its reports are bounded and rate limited, it cannot change its enrolled inference address or renew its certificate outside the renewal window |
-| Compromised model container (Ollama/whisper) | Code execution inside the driver container | Internal Docker networks only (Ollama gets egress for pulls), read-only rootfs, no capabilities, no Docker socket; the agent never proxies management endpoints |
+| Compromised model container (Ollama, whisper, stable-diffusion.cpp) | Code execution inside the driver container | Internal Docker networks only (Ollama gets egress for pulls), read-only rootfs, no capabilities, no Docker socket; the agent never proxies management endpoints |
 
 Out of scope: an attacker with root on the dashboard host or access to its PostgreSQL / data volume, denial of service
 by authenticated users beyond the rate, concurrency and option limits described below, model output content (prompt injection against downstream tools is the
@@ -41,7 +41,7 @@ responsibility of the integrating application), side channels between models on 
                                             ▲   │
                          (2) gRPC mTLS :7443│   │(3) HTTP/2 mTLS :7444
                                             │   ▼
-                                           node agent ──(5)── Ollama / whisper.cpp (internal network)
+                                           node agent ──(5)── Ollama / whisper.cpp / stable-diffusion.cpp (internal network)
 ```
 
 1. **Clients → dashboard**: TLS terminated by your reverse proxy (`MODELBOX_PUBLIC_URL` https enables Secure cookies and
@@ -141,7 +141,7 @@ most hourly, so a stolen node certificate cannot be used to mint fresh certifica
 - *Remote catalogs* (`MODELBOX_CATALOG_URLS`) are trusted like the embedded catalog and may override built-in
   template ids; only use sources you control (https, validated, but not signed).
 - *Custom models* (off by default) without a digest are not integrity-pinned; a malicious GGUF file could target
-  parser bugs in Ollama/whisper.cpp, which run read-only without capabilities on an internal network.
+  parser bugs in Ollama, whisper.cpp and stable-diffusion.cpp, which run read-only without capabilities on an internal network.
 - Rate limits, login limits and SSE state are per dashboard process (single instance).
 
 ## Operational recommendations

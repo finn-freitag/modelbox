@@ -3,7 +3,6 @@ package node
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +36,14 @@ type RequestBodyValidator interface {
 // called when the response has been forwarded completely.
 type InferenceGate interface {
 	AcquireInference(ctx context.Context, d *drivers.Deployment) (release func(), err error)
+}
+
+// InferenceHandler is implemented by drivers that answer inference requests
+// themselves instead of having them proxied to the backend (sdcpp: a job is
+// submitted, polled and cancelled). Access checks, body limit and timeout have
+// been applied.
+type InferenceHandler interface {
+	ServeInference(w http.ResponseWriter, r *http.Request, d *drivers.Deployment)
 }
 
 // DeploymentLookup resolves deployment ids (implemented by Reconciler).
@@ -129,12 +136,8 @@ func upstreamPathFrom(ctx context.Context) string {
 	return s
 }
 
-// apiError writes the node's JSON error format {"error": "...", "code": "..."}.
 func apiError(w http.ResponseWriter, status int, code, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code})
+	drivers.WriteError(w, status, code, msg)
 }
 
 func (p *Proxy) upstreamError(w http.ResponseWriter, r *http.Request, err error) {
@@ -255,6 +258,12 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, depID string) {
 		defer cancel()
 	}
 	r = r.WithContext(ctx)
+
+	if h, ok := drv.(InferenceHandler); ok {
+		r.Body = http.MaxBytesReader(w, r.Body, p.maxBody)
+		h.ServeInference(w, r, spec)
+		return
+	}
 
 	if v, ok := drv.(RequestBodyValidator); ok {
 		if ce := r.Header.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {

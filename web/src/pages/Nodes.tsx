@@ -266,6 +266,7 @@ function EnrollDialog({ nodeId, nodeName, onClose }: { nodeId?: string; nodeName
   const [name, setName] = useState(nodeName ?? '')
   const [expiry, setExpiry] = useState(86400)
   const [gpu, setGpu] = useState<GpuKind>('none')
+  const [images, setImages] = useState(false)
   const [created, setCreated] = useState<EnrollTokenCreated | null>(null)
   const create = useAction(() => api.createEnrollToken({ name: name.trim() || undefined, expires_in_seconds: expiry, node_id: nodeId }), {
     invalidate: [qk.enrollTokens],
@@ -336,7 +337,8 @@ function EnrollDialog({ nodeId, nodeName, onClose }: { nodeId?: string; nodeName
               ]}
             />
           </div>
-          <CodeBlock code={nodeSetupCommands(created.token, endpoint, gpu)} label="shell" />
+          <Switch checked={images} onChange={setImages} label="Image models (needs 8 GB of free RAM or more)" showLabel />
+          <CodeBlock code={nodeSetupCommands(created.token, endpoint, gpu, images)} label="shell" />
           <p className="muted small">
             The node must reach <code>{endpoint}</code> (outbound) and the dashboard must reach the node on port 7444. Optional resource ceilings go into{' '}
             <code>.env</code> as well, e.g. <code>MODELBOX_NODE_LIMITS_RAM=16G</code>.

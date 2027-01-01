@@ -78,12 +78,18 @@ func (a *API) registerRoutes() {
 	a.handle("POST", "/api/v1/models/{slug}/embed", a.native(gw.NativeEmbed))
 	a.handle("POST", "/api/v1/models/{slug}/ocr", a.native(gw.NativeOCR))
 	a.handle("POST", "/api/v1/models/{slug}/transcribe", a.native(gw.NativeTranscribe))
+	a.handle("POST", "/api/v1/models/{slug}/images/generate", a.native(gw.NativeImageGenerate))
+	a.handle("POST", "/api/v1/models/{slug}/images/edit", a.native(gw.NativeImageEdit))
+	a.handle("GET", "/api/v1/jobs/{id}", a.native(func(w http.ResponseWriter, r *http.Request, p *authz.Principal, _ *int) { gw.GetJob(w, r, p) }))
+	a.handle("DELETE", "/api/v1/jobs/{id}", a.native(func(w http.ResponseWriter, r *http.Request, p *authz.Principal, _ *int) { gw.DeleteJob(w, r, p) }))
 
 	a.handle("GET", "/v1/models", a.openai(func(w http.ResponseWriter, r *http.Request, p *authz.Principal, _ *int) { gw.OpenAIModels(w, r, p) }))
 	a.handle("GET", "/v1/models/{model}", a.openai(func(w http.ResponseWriter, r *http.Request, p *authz.Principal, _ *int) { gw.OpenAIModel(w, r, p) }))
 	a.handle("POST", "/v1/chat/completions", a.openai(gw.OpenAIChat))
 	a.handle("POST", "/v1/completions", a.openai(gw.OpenAICompletions))
 	a.handle("POST", "/v1/embeddings", a.openai(gw.OpenAIEmbeddings))
+	a.handle("POST", "/v1/images/generations", a.openai(gw.OpenAIImageGenerations))
+	a.handle("POST", "/v1/images/edits", a.openai(gw.OpenAIImageEdits))
 	a.handle("POST", "/v1/audio/transcriptions", a.openai(func(w http.ResponseWriter, r *http.Request, p *authz.Principal, l *int) {
 		gw.OpenAITranscriptions(w, r, p, l, false)
 	}))

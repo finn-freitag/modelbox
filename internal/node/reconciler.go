@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,18 +59,83 @@ func modelKey(d *modelboxv1.Deployment) string {
 	return d.GetDriver() + "\x00" + k
 }
 
-// refsConflict reports whether two deployments with the same model key
-// demand different artifacts (different file hash / both set ollama digests
-// that differ).
-func refsConflict(a, b *modelboxv1.Deployment) bool {
+// artifactKeys identifies everything stored on the node for d: the modelKey,
+// or the files of a model that consists of several. They are counted and
+// removed individually because models share files (e.g. text encoders).
+func artifactKeys(d *modelboxv1.Deployment) []string {
+	if d.GetModelRef().GetFiles() == nil {
+		if k := modelKey(d); k != "" {
+			return []string{k}
+		}
+		return nil
+	}
+	keys := drivers.ArtifactKeys(d)
+	for i, k := range keys {
+		keys[i] = d.GetDriver() + "\x00" + k
+	}
+	return keys
+}
+
+// sharesArtifact reports whether a and b store something in common.
+func sharesArtifact(a, b *modelboxv1.Deployment) bool {
+	bk := artifactKeys(b)
+	return slices.ContainsFunc(artifactKeys(a), func(k string) bool { return slices.Contains(bk, k) })
+}
+
+// refsConflict returns the name of an artifact of which two deployments
+// demand different contents (different file hash / both set ollama digests
+// that differ), "" if there is none.
+func refsConflict(a, b *modelboxv1.Deployment) string {
+	if a.GetDriver() != b.GetDriver() {
+		return ""
+	}
+	if sa, sb := a.GetModelRef().GetFiles(), b.GetModelRef().GetFiles(); sa != nil && sb != nil {
+		sums := map[string]string{}
+		for _, f := range sa.GetFiles() {
+			sums[drivers.SDCPPFile(f)] = f.GetSha256()
+		}
+		for _, f := range sb.GetFiles() {
+			if s, ok := sums[drivers.SDCPPFile(f)]; ok && s != f.GetSha256() {
+				return f.GetFilename()
+			}
+		}
+		return ""
+	}
+	if modelKey(a) != modelKey(b) {
+		return ""
+	}
+	conflict := false
 	if fa, fb := a.GetModelRef().GetFile(), b.GetModelRef().GetFile(); fa != nil && fb != nil {
-		return fa.GetSha256() != fb.GetSha256()
+		conflict = fa.GetSha256() != fb.GetSha256()
 	}
 	oa, ob := a.GetModelRef().GetOllama(), b.GetModelRef().GetOllama()
 	if oa != nil && ob != nil && oa.GetDigest() != "" && ob.GetDigest() != "" {
-		return ollama.NormalizeDigest(oa.GetDigest()) != ollama.NormalizeDigest(ob.GetDigest())
+		conflict = ollama.NormalizeDigest(oa.GetDigest()) != ollama.NormalizeDigest(ob.GetDigest())
 	}
-	return false
+	if conflict {
+		return drivers.ModelKey(a)
+	}
+	return ""
+}
+
+// diskNeeds returns the disk space reserved for d per artifact. The
+// requirement covers the model as a whole unless the sizes of all its files
+// are known.
+func diskNeeds(d *modelboxv1.Deployment) map[string]int64 {
+	whole := map[string]int64{modelKey(d): d.GetRequirements().GetDiskBytes()}
+	files := d.GetModelRef().GetFiles().GetFiles()
+	if len(files) == 0 {
+		return whole
+	}
+	out := map[string]int64{}
+	for i, k := range artifactKeys(d) {
+		n := files[i].GetSizeBytes()
+		if n <= 0 {
+			return whole
+		}
+		out[k] = n
+	}
+	return out
 }
 
 type failKind int
@@ -103,7 +170,7 @@ type managed struct {
 
 	kick     chan struct{}
 	opCancel context.CancelFunc
-	opKey    string // model key of the running Ensure
+	opKeys   []string // artifact keys of the running Ensure
 	dirty    bool
 	done     bool
 }
@@ -442,20 +509,21 @@ func (r *Reconciler) signalLocked() {
 // Updates is signalled when TakeUpdates has something to return.
 func (r *Reconciler) Updates() <-chan struct{} { return r.notify }
 
-// TakeUpdates returns the current status of every changed deployment plus
-// pending REMOVED replies, and clears them.
+// TakeUpdates returns pending REMOVED replies and the current status of every
+// changed deployment, and clears them.
 func (r *Reconciler) TakeUpdates() []*modelboxv1.DeploymentStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var out []*modelboxv1.DeploymentStatus
+	// Removals first: a deployment that was applied again since then must not
+	// end up as removed.
+	out := r.removed
+	r.removed = nil
 	for _, m := range r.sortedLocked() {
 		if m.dirty {
 			m.dirty = false
 			out = append(out, r.statusLocked(m))
 		}
 	}
-	out = append(out, r.removed...)
-	r.removed = nil
 	return out
 }
 
@@ -496,22 +564,20 @@ func (r *Reconciler) Lookup(id string) (*modelboxv1.Deployment, bool, bool) {
 	return m.spec, m.phase == phaseReady, true
 }
 
-// ManagedModels returns, per driver, the model keys (driver-level names)
-// referenced by managed deployments.
+// ManagedModels returns, per driver, what managed deployments store on the
+// node (names as in the driver's List, ollama names normalized).
 func (r *Reconciler) ManagedModels() map[string]map[string]bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := map[string]map[string]bool{}
 	for _, m := range r.deps {
 		for _, d := range []*modelboxv1.Deployment{m.spec, m.installed} {
-			if k := drivers.ModelKey(d); k != "" {
-				if d.GetModelRef().GetOllama() != nil {
-					k = ollama.NormalizeName(k)
+			for _, k := range artifactKeys(d) {
+				drv, name, _ := strings.Cut(k, "\x00")
+				if out[drv] == nil {
+					out[drv] = map[string]bool{}
 				}
-				if out[d.GetDriver()] == nil {
-					out[d.GetDriver()] = map[string]bool{}
-				}
-				out[d.GetDriver()][k] = true
+				out[drv][name] = true
 			}
 		}
 	}
@@ -615,7 +681,7 @@ func (r *Reconciler) stepEnsure(m *managed) (time.Duration, bool) {
 	}
 	key := modelKey(spec)
 	for _, o := range r.deps {
-		if o != m && o.removing && o.opCancel != nil && (modelKey(o.spec) == key || modelKey(o.installed) == key) {
+		if o != m && o.removing && o.opCancel != nil && (sharesArtifact(o.spec, spec) || sharesArtifact(o.installed, spec)) {
 			// Another deployment is deleting this model right now; pull
 			// afterwards so the delete cannot undo our pull.
 			r.mu.Unlock()
@@ -623,8 +689,11 @@ func (r *Reconciler) stepEnsure(m *managed) (time.Duration, bool) {
 		}
 	}
 	for _, o := range r.deps {
-		if o != m && !o.removing && modelKey(o.spec) == key && refsConflict(o.spec, spec) {
-			d := r.failLocked(m, failPermanent, fmt.Errorf("model %s conflicts with deployment %s (same name, different checksum)", drivers.ModelKey(spec), o.id))
+		if o == m || o.removing {
+			continue
+		}
+		if name := refsConflict(o.spec, spec); name != "" {
+			d := r.failLocked(m, failPermanent, fmt.Errorf("model %s conflicts with deployment %s (same name, different checksum)", name, o.id))
 			r.mu.Unlock()
 			return d, false
 		}
@@ -642,7 +711,7 @@ func (r *Reconciler) stepEnsure(m *managed) (time.Duration, bool) {
 		m.admitted = true
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
-	m.opCancel, m.opKey = cancel, key
+	m.opCancel, m.opKeys = cancel, artifactKeys(spec)
 	if m.phase != phaseReady {
 		m.phase, m.progress, m.total, m.message = phasePulling, 0, 0, ""
 		r.markDirtyLocked(m)
@@ -707,27 +776,34 @@ func (r *Reconciler) progress(m *managed, gen uint64, done, total int64) {
 // admitLocked checks the disk budget (effective limit, else ceiling) and
 // free disk space for a model that is not installed yet.
 func (r *Reconciler) admitLocked(m *managed, drv drivers.Driver) error {
-	need := m.spec.GetRequirements().GetDiskBytes()
-	key := modelKey(m.spec)
 	budget := r.limits.GetMaxDiskBytes()
 	if budget == 0 {
 		budget = r.ceilings.GetMaxDiskBytes()
 	}
-	// Sum reservations per distinct model of other admitted deployments.
-	perModel := map[string]int64{}
+	// Sum the reservations of the other admitted deployments; what several
+	// models share counts once.
+	reserved := map[string]int64{}
 	for _, o := range r.deps {
 		if o == m || o.removing || !o.admitted {
 			continue
 		}
-		k := modelKey(o.spec)
-		perModel[k] = max(perModel[k], o.spec.GetRequirements().GetDiskBytes())
+		for k, n := range diskNeeds(o.spec) {
+			reserved[k] = max(reserved[k], n)
+		}
 	}
-	if _, shared := perModel[key]; shared {
-		return nil // same model already counted
+	var need, used int64
+	shared := true
+	for k, n := range diskNeeds(m.spec) {
+		if _, ok := reserved[k]; !ok {
+			need += n
+			shared = false
+		}
 	}
-	var used int64
-	for _, v := range perModel {
-		used += v
+	if shared {
+		return nil // already counted
+	}
+	for _, n := range reserved {
+		used += n
 	}
 	if budget > 0 && used+need > budget {
 		return &budgetError{fmt.Errorf("disk budget exceeded: needs %s, %s of %s reserved", fmtBytes(need), fmtBytes(used), fmtBytes(budget))}
@@ -758,44 +834,72 @@ func (r *Reconciler) isInstalled(drv drivers.Driver, spec *modelboxv1.Deployment
 	if err != nil {
 		return false
 	}
-	key := modelKey(spec)
+	return hasArtifacts(installedKeys(spec.GetDriver(), list), spec)
+}
+
+// installedKeys returns the artifact keys of a driver's model list. Keys are
+// normalized by reference type; both forms are included.
+func installedKeys(driver string, list []drivers.InstalledModel) map[string]bool {
+	out := map[string]bool{}
 	for _, im := range list {
-		k := im.Model
-		if spec.GetModelRef().GetOllama() != nil {
-			k = ollama.NormalizeName(k)
-		}
-		if spec.GetDriver()+"\x00"+k == key {
-			return true
-		}
+		out[driver+"\x00"+im.Model] = true
+		out[driver+"\x00"+ollama.NormalizeName(im.Model)] = true
 	}
-	return false
+	return out
+}
+
+func hasArtifacts(present map[string]bool, d *modelboxv1.Deployment) bool {
+	return !slices.ContainsFunc(artifactKeys(d), func(k string) bool { return !present[k] })
 }
 
 // referencedLocked reports whether any deployment other than except
-// references the model key (as desired or installed spec).
+// references the artifact key (as desired or installed spec).
 func (r *Reconciler) referencedLocked(key string, except *managed) bool {
 	for _, o := range r.deps {
 		if o == except {
 			continue
 		}
-		if !o.removing && modelKey(o.spec) == key {
+		if !o.removing && (slices.Contains(artifactKeys(o.spec), key) || slices.Contains(artifactKeys(o.installed), key)) {
 			return true
 		}
-		if o.installed != nil && modelKey(o.installed) == key && !o.removing {
-			return true
-		}
-		if o.opCancel != nil && o.opKey == key {
+		if o.opCancel != nil && slices.Contains(o.opKeys, key) {
 			return true // being pulled right now
 		}
 	}
 	return false
 }
 
-// gcModel removes old's model if no deployment references it anymore.
+// unusedLocked returns d reduced to the artifacts nobody but owner references
+// and that are not in keep; nil if nothing is left.
+func (r *Reconciler) unusedLocked(d *modelboxv1.Deployment, owner *managed, keep []string) *modelboxv1.Deployment {
+	used := func(k string) bool { return slices.Contains(keep, k) || r.referencedLocked(k, owner) }
+	keys := artifactKeys(d)
+	if d.GetModelRef().GetFiles() == nil {
+		if len(keys) == 0 || used(keys[0]) {
+			return nil
+		}
+		return d
+	}
+	d = cloneDep(d)
+	set := d.GetModelRef().GetFiles()
+	var files []*modelboxv1.FileModel
+	for i, f := range set.GetFiles() {
+		if !used(keys[i]) {
+			files = append(files, f)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	set.Files = files
+	return d
+}
+
+// gcModel removes what was stored for old and is not referenced anymore.
 func (r *Reconciler) gcModel(old *modelboxv1.Deployment, owner *managed) {
 	r.mu.Lock()
-	key := modelKey(old)
-	if owner.spec != nil && modelKey(owner.spec) == key || r.referencedLocked(key, owner) {
+	old = r.unusedLocked(old, owner, artifactKeys(owner.spec))
+	if old == nil {
 		r.mu.Unlock()
 		return
 	}
@@ -827,14 +931,15 @@ func (r *Reconciler) stepRemove(m *managed) (time.Duration, bool) {
 	}
 	// Models to delete: the desired spec's and a different installed one.
 	var targets []*modelboxv1.Deployment
-	seen := map[string]bool{}
+	var seen []string
 	for _, d := range []*modelboxv1.Deployment{m.spec, m.installed} {
-		k := modelKey(d)
-		if d == nil || k == "" || seen[k] || r.referencedLocked(k, m) {
+		if d == nil {
 			continue
 		}
-		seen[k] = true
-		targets = append(targets, d)
+		if u := r.unusedLocked(d, m, seen); u != nil {
+			seen = append(seen, artifactKeys(u)...)
+			targets = append(targets, u)
+		}
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
 	m.opCancel = cancel
@@ -906,18 +1011,13 @@ func (r *Reconciler) VerifyNow() {
 		if err != nil {
 			continue // driver unreachable; health is reported separately
 		}
-		present := map[string]bool{}
-		for _, im := range list {
-			// Keys are normalized by reference type; accept both forms.
-			present[name+"\x00"+im.Model] = true
-			present[name+"\x00"+ollama.NormalizeName(im.Model)] = true
-		}
+		present := installedKeys(name, list)
 		r.mu.Lock()
 		for _, m := range r.deps {
 			if m.removing || m.spec.GetDriver() != name || m.phase != phaseReady || m.opCancel != nil {
 				continue
 			}
-			if !present[modelKey(m.spec)] {
+			if !hasArtifacts(present, m.spec) {
 				r.log.Warn("model of ready deployment disappeared; re-pulling", "deployment", m.id, "model", drivers.ModelKey(m.spec))
 				m.ensuredGen = 0
 				m.phase, m.message = phasePending, "model missing on backend; re-pulling"

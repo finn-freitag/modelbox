@@ -273,7 +273,7 @@ message Limits {
 message Deployment {
   // Deployment UUID.
   string id = 1;
-  // Driver name: "ollama" or "whispercpp".
+  // Driver name: "ollama", "whispercpp" or "sdcpp".
   string driver = 2;
   ModelRef model_ref = 3;
   LoadParams load_params = 4;
@@ -294,6 +294,7 @@ message ModelRef {
   oneof ref {
     OllamaModel ollama = 1;
     FileModel file = 2;
+    FileSet files = 3;
   }
 }
 
@@ -311,6 +312,20 @@ message FileModel {
   string sha256 = 2;
   // Target file name inside the driver's models dir (no path components).
   string filename = 3;
+  // Part of the model the file holds ("diffusion_model", "vae", ...); only
+  // in a FileSet.
+  string role = 4;
+  // Exact size; 0 = unknown.
+  int64 size_bytes = 5;
+}
+
+// FileSet is a model made of several files (sdcpp: diffusion model, text
+// encoder, VAE). Files with the same role and name are shared between the
+// deployments of a node.
+message FileSet {
+  repeated FileModel files = 1;
+  // Name of the backend's recipe that says how the files work together.
+  string recipe = 2;
 }
 
 // LoadParams are load-time settings applied when the agent warms up / loads

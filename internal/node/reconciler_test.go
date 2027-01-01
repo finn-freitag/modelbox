@@ -27,6 +27,13 @@ func newRecHarness(t *testing.T, dir string, ceilings *modelboxv1.Limits) *recHa
 }
 
 func startRec(t *testing.T, dir string, drv *fakeDriver, ceilings *modelboxv1.Limits) *recHarness {
+	h := startRecDriver(t, dir, drv, ceilings)
+	h.drv = drv
+	return h
+}
+
+func startRecDriver(t *testing.T, dir string, drv drivers.Driver, ceilings *modelboxv1.Limits) *recHarness {
+	t.Helper()
 	store := NewStateStore(dir)
 	r := NewReconciler(ReconcilerOptions{
 		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -40,7 +47,7 @@ func startRec(t *testing.T, dir string, drv *fakeDriver, ceilings *modelboxv1.Li
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cancel(); r.Stop() })
-	return &recHarness{t: t, r: r, drv: drv, store: store, last: map[string]*modelboxv1.DeploymentStatus{}}
+	return &recHarness{t: t, r: r, store: store, last: map[string]*modelboxv1.DeploymentStatus{}}
 }
 
 // waitPhase drains updates until deployment id reaches phase.

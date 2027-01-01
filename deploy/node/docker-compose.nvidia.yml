@@ -25,3 +25,18 @@ services:
             - driver: nvidia
               count: ${NVIDIA_GPU_COUNT:-all}
               capabilities: [gpu]
+
+  sdcpp: # only with the profile "images"
+    image: ghcr.io/leejet/stable-diffusion.cpp:master-cuda@sha256:9e03f801d3a8f2e0953a95d026aa9c6f9d8407ecefeb6754a5e2ddb934f2d0c5
+    # Without --params-backend: sd-server decides what goes to the GPU.
+    command: ["--model-dir", "/models/sdcpp", "--listen-ip", "0.0.0.0", "--listen-port", "8368",
+      "--cors-origins", "http://sdcpp:8368",
+      "--no-media-view", "--dgl-dir", "/tmp/dgl", "--output-dir", "/tmp/output",
+      "--weight-residency-ttl", "600"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: ${NVIDIA_GPU_COUNT:-all}
+              capabilities: [gpu]

@@ -447,5 +447,163 @@
    "default": false,
    "applies": "whisperA"
   }
+ ],
+ "sdcpp": [
+  {
+   "name": "width",
+   "description": "Image width in pixels, rounded to a multiple of 16. Edits use the size of the input image when unset.",
+   "type": "integer",
+   "min": 64,
+   "max": 8192
+  },
+  {
+   "name": "height",
+   "description": "Image height in pixels, rounded to a multiple of 16. Edits use the size of the input image when unset.",
+   "type": "integer",
+   "min": 64,
+   "max": 8192
+  },
+  {
+   "name": "n",
+   "description": "Number of images; they are computed one after the other.",
+   "type": "integer",
+   "min": 1,
+   "max": 8,
+   "default": 1
+  },
+  {
+   "name": "steps",
+   "description": "Sampling steps. Time grows linearly with them; distilled (turbo) models need 4 to 9.",
+   "type": "integer",
+   "min": 1,
+   "max": 150
+  },
+  {
+   "name": "cfg_scale",
+   "description": "How strictly the image follows the prompt. 1 turns guidance off, as distilled models expect; higher values double the time.",
+   "type": "number",
+   "min": 0,
+   "max": 30
+  },
+  {
+   "name": "distilled_guidance",
+   "description": "Guidance value of models that were trained with one (FLUX dev family).",
+   "type": "number",
+   "min": 0,
+   "max": 100
+  },
+  {
+   "name": "negative_prompt",
+   "description": "What should not be in the image. Only works with cfg_scale above 1.",
+   "type": "string",
+   "maxLen": 8192
+  },
+  {
+   "name": "seed",
+   "description": "Random seed; a fixed seed makes the image reproducible. Unset or -1 = random (the response tells which).",
+   "type": "integer",
+   "min": -1,
+   "max": 4294967295
+  },
+  {
+   "name": "strength",
+   "description": "How much the edited area may change: 1 redraws it, lower values keep its structure. Used with a mask and by models without reference images.",
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "default": 1
+  },
+  {
+   "name": "sampler",
+   "description": "Sampling method.",
+   "type": "enum",
+   "enum": [
+    "euler",
+    "euler_a",
+    "heun",
+    "dpm2",
+    "dpm++2s_a",
+    "dpm++2m",
+    "dpm++2mv2",
+    "ipndm",
+    "ipndm_v",
+    "lcm",
+    "ddim_trailing",
+    "tcd",
+    "res_multistep",
+    "res_2s",
+    "er_sde",
+    "euler_cfg_pp",
+    "euler_a_cfg_pp",
+    "euler_ge",
+    "dpm++2m_sde",
+    "dpm++2m_sde_bt",
+    "lms"
+   ]
+  },
+  {
+   "name": "scheduler",
+   "description": "Noise schedule.",
+   "type": "enum",
+   "enum": [
+    "discrete",
+    "normal",
+    "karras",
+    "exponential",
+    "ays",
+    "gits",
+    "sgm_uniform",
+    "simple",
+    "smoothstep",
+    "kl_optimal",
+    "lcm",
+    "bong_tangent",
+    "logit_normal",
+    "flux2",
+    "flux",
+    "beta"
+   ]
+  },
+  {
+   "name": "flow_shift",
+   "description": "Shift of the noise schedule of flow models; higher values favour composition over detail.",
+   "type": "number",
+   "min": 0,
+   "max": 100
+  },
+  {
+   "name": "output_format",
+   "description": "File format of the result. PNG is lossless.",
+   "type": "enum",
+   "default": "png",
+   "enum": [
+    "png",
+    "jpeg",
+    "webp"
+   ]
+  },
+  {
+   "name": "output_compression",
+   "description": "Quality of JPEG and WebP output (100 = best).",
+   "type": "integer",
+   "min": 0,
+   "max": 100
+  },
+  {
+   "name": "max_megapixels",
+   "description": "Largest image as a multiple of 1024 x 1024 pixels. Time and memory grow with it.",
+   "type": "number",
+   "min": 0.05,
+   "max": 32,
+   "default": 4,
+   "deploymentLevel": true
+  },
+  {
+   "name": "vae_tiling",
+   "description": "Convert between pixels and the model's latent space in tiles: much less memory for large images, slightly slower.",
+   "type": "boolean",
+   "default": false,
+   "deploymentLevel": true
+  }
  ]
 }

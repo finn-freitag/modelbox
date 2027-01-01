@@ -16,6 +16,7 @@ import type {
   EnrollToken,
   EnrollTokenCreate,
   EnrollTokenCreated,
+  ImageJob,
   Info,
   Me,
   ModelDetail,
@@ -161,6 +162,9 @@ export const api = {
   updateSettings: (s: Settings) => request<Settings>('PUT', '/settings', s),
 
   audit: (q: { before?: number; action?: string; limit?: number }) => request<AuditPage>('GET', `/audit${buildQuery({ limit: 50, ...q })}`),
+  job: (id: string) => request<ImageJob>('GET', `/jobs/${enc(id)}`),
+  deleteJob: (id: string) => request<void>('DELETE', `/jobs/${enc(id)}`),
+
   usage: (q: UsageQuery) => request<UsageResponse>('GET', `/usage${buildQuery({ ...q })}`),
 }
 
@@ -175,9 +179,9 @@ export function inferenceHeadersFor(json: boolean): Record<string, string> {
  * POST to the native per-model API (/api/v1/models/{slug}/...) with the web
  * session (the spec allows cookie auth there; CSRF header required). JSON
  * bodies or FormData (OCR/transcription uploads). Returns the raw Response so
- * callers can stream NDJSON.
+ * callers can stream NDJSON. async asks for a background job (images).
  */
-export async function modelPost(slug: string, action: 'chat' | 'generate' | 'embed' | 'ocr' | 'transcribe', body: unknown, signal?: AbortSignal): Promise<Response> {
+export async function modelPost(slug: string, action: 'chat' | 'generate' | 'embed' | 'ocr' | 'transcribe' | 'images/generate' | 'images/edit', body: unknown, signal?: AbortSignal, async = false): Promise<Response> {
   const path = `${API_BASE}/models/${encodeURIComponent(slug)}/${action}`
   if (import.meta.env.VITE_MOCK === '1') {
     const { mockInference } = await import('./mock')
@@ -186,7 +190,7 @@ export async function modelPost(slug: string, action: 'chat' | 'generate' | 'emb
   const isForm = body instanceof FormData
   const res = await fetch(path, {
     method: 'POST',
-    headers: inferenceHeadersFor(!isForm),
+    headers: { ...inferenceHeadersFor(!isForm), ...(async ? { Prefer: 'respond-async' } : {}) },
     credentials: 'same-origin',
     body: isForm ? body : JSON.stringify(body),
     signal,

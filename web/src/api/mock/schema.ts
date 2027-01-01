@@ -17,6 +17,7 @@ type Spec = {
   pattern?: string
   unlimited?: number[]
   loadTime?: boolean
+  deploymentLevel?: boolean
 }
 
 const specs = specsJson as Record<string, Spec[]>
@@ -37,7 +38,7 @@ export function optionSchema(driver: string, defaults: Record<string, unknown> =
     }
     let desc = s.description
     if (s.loadTime) desc += ' Changing it reloads the model.'
-    const deploymentLevel = !!s.loadTime || s.name === 'keep_alive'
+    const deploymentLevel = !!s.loadTime || !!s.deploymentLevel || s.name === 'keep_alive'
     const adjustable = deploymentLevel && !!lim.adjustable && !lim.fixed
     let fixed = !!lim.fixed
     if (deploymentLevel) {

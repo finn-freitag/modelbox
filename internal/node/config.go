@@ -155,7 +155,8 @@ func decodeStrict(data []byte, v any) error {
 //	LIMITS_RAM, LIMITS_VRAM, LIMITS_DISK, LIMITS_CPU_THREADS,
 //	LIMITS_MAX_LOADED_MODELS, LIMITS_NUM_PARALLEL,
 //	DRIVERS (comma list; enables drivers missing from node.yaml with defaults),
-//	<DRIVER>_URL (e.g. OLLAMA_URL, WHISPERCPP_URL), WHISPERCPP_MODELS_DIR.
+//	<DRIVER>_URL (e.g. OLLAMA_URL, WHISPERCPP_URL), WHISPERCPP_MODELS_DIR,
+//	SDCPP_MODELS_DIR.
 func (c *Config) ApplyEnv(environ []string) error {
 	env := map[string]string{}
 	for _, kv := range environ {
@@ -330,7 +331,7 @@ func (c *Config) Validate() error {
 		add("limits must not be negative")
 	}
 	if len(c.Drivers) == 0 {
-		add("no drivers configured (drivers: {ollama: {...}, whispercpp: {...}})")
+		add("no drivers configured (drivers: {ollama: {...}, whispercpp: {...}, sdcpp: {...}})")
 	}
 	for _, name := range c.DriverNames() {
 		if _, ok := drivers.Get(name); !ok {

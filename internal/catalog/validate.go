@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -29,8 +30,30 @@ var (
 	sha256Re       = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	// filenameRe: a single path element; ".." is rejected separately.
 	filenameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	recipeRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	tagRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 )
+
+// SDCPPRoles maps the recipe slots of stable-diffusion.cpp that modelbox can
+// fill to the directory below the model root where sd-server looks for them.
+var SDCPPRoles = map[string]string{
+	"model":                      "checkpoints",
+	"diffusion_model":            "diffusion_models",
+	"high_noise_diffusion_model": "diffusion_models",
+	"uncond_diffusion_model":     "diffusion_models",
+	"clip_l":                     "text_encoders",
+	"clip_g":                     "text_encoders",
+	"t5xxl":                      "text_encoders",
+	"llm":                        "text_encoders",
+	"llm_vision":                 "text_encoders",
+	"clip_vision":                "clip_vision",
+	"vae":                        "vae",
+	"tae":                        "vae",
+	"tokenizer":                  "tokenizers",
+}
+
+// maxModelFiles bounds the parts of a multi-file model.
+const maxModelFiles = 8
 
 // Field length caps.
 const (
@@ -121,13 +144,90 @@ func ValidateFilename(name string) error {
 	return nil
 }
 
+// ValidatePartFilename checks the file name of a part of an image model: one
+// path element. Only formats that cannot carry code are accepted (GGUF and
+// safetensors, not the pickle based .ckpt/.pt/.pth/.bin), and JSON for
+// tokenizers.
+func ValidatePartFilename(role, name string) error {
+	if !filenameRe.MatchString(name) || strings.Contains(name, "..") {
+		return fmt.Errorf("invalid file name %q", name)
+	}
+	if role == "tokenizer" {
+		if !strings.HasSuffix(name, ".json") {
+			return fmt.Errorf("file name %q must end in .json", name)
+		}
+		return nil
+	}
+	if !strings.HasSuffix(name, ".safetensors") && !strings.HasSuffix(name, ".gguf") {
+		return fmt.Errorf("file name %q must end in .safetensors or .gguf", name)
+	}
+	return nil
+}
+
+// ValidateModelFile checks one part of an image model.
+func ValidateModelFile(f ModelFile) error {
+	if _, ok := SDCPPRoles[f.Role]; !ok {
+		return fmt.Errorf("role %q must be one of %s", f.Role, strings.Join(slices.Sorted(maps.Keys(SDCPPRoles)), ", "))
+	}
+	if err := ValidateDownloadURL(f.URL); err != nil {
+		return err
+	}
+	if !sha256Re.MatchString(f.SHA256) {
+		return errors.New("sha256 is required, 64 lowercase hex characters")
+	}
+	if f.Size < 0 {
+		return errors.New("size must not be negative")
+	}
+	return ValidatePartFilename(f.Role, f.Filename)
+}
+
+// ValidateRecipe checks the syntax of a recipe name.
+func ValidateRecipe(s string) error {
+	if !recipeRe.MatchString(s) {
+		return fmt.Errorf("invalid recipe %q", s)
+	}
+	return nil
+}
+
+// validateFileSet checks the recipe and files of an sdcpp model.
+func validateFileSet(p *problems, ref ModelRef) {
+	if err := ValidateRecipe(ref.Recipe); err != nil {
+		p.addf("model_ref.recipe: %v", err)
+	}
+	if len(ref.Files) == 0 || len(ref.Files) > maxModelFiles {
+		p.addf("model_ref.files: 1 to %d files are required", maxModelFiles)
+	}
+	roles, main := map[string]bool{}, false
+	for i, f := range ref.Files {
+		if err := ValidateModelFile(f); err != nil {
+			p.addf("model_ref.files[%d]: %v", i, err)
+		}
+		if roles[f.Role] {
+			p.addf("model_ref.files[%d]: duplicate role %q", i, f.Role)
+		}
+		roles[f.Role] = true
+		main = main || f.Role == "model" || f.Role == "diffusion_model"
+	}
+	if !main {
+		p.addf("model_ref.files: a file with role diffusion_model or model is required")
+	}
+}
+
 // ValidateModelRef checks ref for driver. Ollama: valid name, optional
 // "sha256:<hex>" digest, no file fields. whispercpp: allowlisted https URL,
-// mandatory sha256, valid filename, no ollama fields. Use it for custom
-// models as well.
+// mandatory sha256, valid filename, no ollama fields. sdcpp: a recipe and its
+// files. Use it for custom models as well.
 func ValidateModelRef(driver string, ref ModelRef) error {
 	var p problems
+	if driver != DriverSDCPP && (ref.Recipe != "" || len(ref.Files) > 0) {
+		p.addf("model_ref: recipe/files are only used by driver sdcpp")
+	}
 	switch driver {
+	case DriverSDCPP:
+		validateFileSet(&p, ref)
+		if ref.Name != "" || ref.Digest != "" || ref.URL != "" || ref.SHA256 != "" || ref.Filename != "" {
+			p.addf("model_ref: driver sdcpp uses recipe and files only")
+		}
 	case DriverOllama:
 		if err := ValidateOllamaName(ref.Name); err != nil {
 			p.addf("model_ref.name: %v", err)
@@ -164,6 +264,7 @@ func ValidateModelRef(driver string, ref ModelRef) error {
 var driverCaps = map[string][]Capability{
 	DriverOllama:     {CapChat, CapCompletion, CapVision, CapEmbeddings, CapOCR, CapTools},
 	DriverWhisperCPP: {CapSTT},
+	DriverSDCPP:      {CapImageGen, CapImageEdit},
 }
 
 // Validate checks every field of t and canonicalizes t.Defaults (option
@@ -186,7 +287,7 @@ func (t *Template) Validate() error {
 
 	allowedCaps, knownDriver := driverCaps[t.Driver]
 	if !knownDriver {
-		p.addf("driver %q must be one of %s, %s", t.Driver, DriverOllama, DriverWhisperCPP)
+		p.addf("driver %q must be one of %s", t.Driver, strings.Join(slices.Sorted(maps.Keys(driverCaps)), ", "))
 	}
 	if len(t.Capabilities) == 0 {
 		p.addf("capabilities must not be empty")
@@ -215,6 +316,13 @@ func (t *Template) Validate() error {
 	}
 	if t.Requirements.Disk <= 0 {
 		p.addf("requirements.disk must be > 0")
+	}
+	var known int64
+	for _, f := range t.ModelRef.Files {
+		known += f.Size
+	}
+	if t.Requirements.Disk > 0 && known > t.Requirements.Disk.Bytes() {
+		p.addf("requirements.disk is smaller than the files (%d bytes)", known)
 	}
 	if t.Requirements.VRAM < 0 {
 		p.addf("requirements.vram must be >= 0")
@@ -272,8 +380,12 @@ func (t *Template) Validate() error {
 	if len(t.SystemPrompt) > maxSystemPromptLen {
 		p.addf("system_prompt longer than %d bytes", maxSystemPromptLen)
 	}
-	if t.SystemPrompt != "" && t.Driver == DriverWhisperCPP {
+	switch {
+	case t.SystemPrompt == "":
+	case t.Driver == DriverWhisperCPP:
 		p.addf("system_prompt is not supported by driver whispercpp (use defaults.prompt)")
+	case t.Driver == DriverSDCPP:
+		p.addf("system_prompt is not supported by driver sdcpp")
 	}
 
 	if len(p) > 0 {

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-21T10:33:01Z",
+  "generated_at": "2027-01-01T19:14:57Z",
   "templates": [
     {
       "id": "all-minilm-22m",
@@ -106,6 +106,71 @@
         "gpu-recommended"
       ],
       "system_prompt": "Convert the document to markdown."
+    },
+    {
+      "id": "flux2-klein-4b",
+      "name": "FLUX.2 klein 4B (Q4_K_M)",
+      "vendor": "Black Forest Labs (GGUF by Unsloth)",
+      "description": "Small all-round image model: creates pictures from text and edits existing ones, also with a mask or with further reference pictures. Needs only 4 steps, so it is the fastest image model here and the only one that is usable without a GPU (several minutes per 1024x1024 picture on a CPU, seconds on a GPU). Follows simple prompts well; larger models are better at long prompts, text in pictures and fine details.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+      "capabilities": [
+        "image-gen",
+        "image-edit"
+      ],
+      "driver": "sdcpp",
+      "model_ref": {
+        "recipe": "flux2-klein-4b",
+        "files": [
+          {
+            "role": "diffusion_model",
+            "url": "https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508/flux-2-klein-4b-Q4_K_M.gguf",
+            "sha256": "0b25d143c8469b342bc5af3bce92b783bf6b0636d285f7b2f75e38af63af9a15",
+            "filename": "flux-2-klein-4b-Q4_K_M.gguf",
+            "size": 2604311104
+          },
+          {
+            "role": "llm",
+            "url": "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf",
+            "sha256": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a",
+            "filename": "Qwen3-4B-Q4_K_M.gguf",
+            "size": 2497281312
+          },
+          {
+            "role": "vae",
+            "url": "https://huggingface.co/black-forest-labs/FLUX.2-small-decoder/resolve/a3efc24f613ef42d9428af62fdbd6f5fd8856c4a/full_encoder_small_decoder.safetensors",
+            "sha256": "ea4273f02d1fafbf8e1d1c2cf6018ed8748652eb0bf34f2dd91171f16f15ab62",
+            "filename": "flux2-full-encoder-small-decoder.safetensors",
+            "size": 249519092
+          }
+        ]
+      },
+      "requirements": {
+        "ram_bytes": 8589934592,
+        "disk_bytes": 5767168000,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "cfg_scale": 1,
+        "height": 1024,
+        "max_megapixels": 2,
+        "steps": 4,
+        "width": 1024
+      },
+      "limits": {
+        "n": {
+          "max": 4
+        },
+        "steps": {
+          "max": 20
+        }
+      },
+      "tags": [
+        "image",
+        "small",
+        "cpu-ok",
+        "recommended"
+      ]
     },
     {
       "id": "gemma3-270m",
@@ -819,6 +884,140 @@
       "tags": [
         "office",
         "cpu-ok"
+      ]
+    },
+    {
+      "id": "qwen-image-2512",
+      "name": "Qwen-Image-2512 (Q4_K_M)",
+      "vendor": "Alibaba Qwen (GGUF by Unsloth)",
+      "description": "Large model (20B) for creating pictures from text. Follows long, detailed prompts closely and is very good at text, posters and layouts. Slow: it needs about 20 steps with two passes each, so a GPU with 16 GB or more is strongly recommended. Cannot edit pictures; use Qwen-Image-Edit-2511 for that.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen-Image-2512",
+      "capabilities": [
+        "image-gen"
+      ],
+      "driver": "sdcpp",
+      "model_ref": {
+        "recipe": "qwen-image",
+        "files": [
+          {
+            "role": "diffusion_model",
+            "url": "https://huggingface.co/unsloth/Qwen-Image-2512-GGUF/resolve/899597deea5b6e8593a021684b4571e06b59ebea/qwen-image-2512-Q4_K_M.gguf",
+            "sha256": "134aa66a4cb27b46e7528486a37d87736a03e48cea6ba88e5de2068543ec6bcc",
+            "filename": "qwen-image-2512-Q4_K_M.gguf",
+            "size": 13299575328
+          },
+          {
+            "role": "llm",
+            "url": "https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+            "sha256": "d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503",
+            "filename": "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+            "size": 4683072384
+          },
+          {
+            "role": "vae",
+            "url": "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors",
+            "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f",
+            "filename": "qwen_image_vae.safetensors",
+            "size": 253806246
+          }
+        ]
+      },
+      "requirements": {
+        "ram_bytes": 21474836480,
+        "disk_bytes": 20401094656,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "cfg_scale": 4,
+        "height": 1328,
+        "max_megapixels": 3,
+        "steps": 20,
+        "width": 1328
+      },
+      "limits": {
+        "n": {
+          "max": 4
+        },
+        "steps": {
+          "max": 60
+        }
+      },
+      "tags": [
+        "image",
+        "large",
+        "gpu-recommended"
+      ]
+    },
+    {
+      "id": "qwen-image-edit-2511",
+      "name": "Qwen-Image-Edit-2511 (Q4_K_M)",
+      "vendor": "Alibaba Qwen (GGUF by Unsloth)",
+      "description": "Large model (20B) for editing pictures: add, remove, replace or restyle things by describing the change, optionally only inside a mask, and combine several pictures (for example a person and an outfit). Keeps people and objects recognisable better than FLUX.2 klein 4B. Slow: a GPU with 16 GB or more is strongly recommended.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen-Image-Edit-2511",
+      "capabilities": [
+        "image-edit"
+      ],
+      "driver": "sdcpp",
+      "model_ref": {
+        "recipe": "qwen-image-edit-2511",
+        "files": [
+          {
+            "role": "diffusion_model",
+            "url": "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/52838251db242ddd8e8d0118de36c71006d7c397/qwen-image-edit-2511-Q4_K_M.gguf",
+            "sha256": "07951f61941a81e236cbd4a9b6f250d49626b3ba518f260135bf2e01a87cf1c8",
+            "filename": "qwen-image-edit-2511-Q4_K_M.gguf",
+            "size": 12842830432
+          },
+          {
+            "role": "llm",
+            "url": "https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+            "sha256": "d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503",
+            "filename": "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+            "size": 4683072384
+          },
+          {
+            "role": "llm_vision",
+            "url": "https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/mmproj-F16.gguf",
+            "sha256": "987dd0733033fb5dd9b124d1ca926ae865572e432384eee7618b2eec3e735e17",
+            "filename": "Qwen2.5-VL-7B-Instruct-mmproj-F16.gguf",
+            "size": 1354163040
+          },
+          {
+            "role": "vae",
+            "url": "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors",
+            "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f",
+            "filename": "qwen_image_vae.safetensors",
+            "size": 253806246
+          }
+        ]
+      },
+      "requirements": {
+        "ram_bytes": 21474836480,
+        "disk_bytes": 21474836480,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "cfg_scale": 4,
+        "height": 1024,
+        "max_megapixels": 2,
+        "steps": 20,
+        "width": 1024
+      },
+      "limits": {
+        "n": {
+          "max": 4
+        },
+        "steps": {
+          "max": 60
+        }
+      },
+      "tags": [
+        "image",
+        "large",
+        "gpu-recommended",
+        "recommended"
       ]
     },
     {
@@ -1608,6 +1807,68 @@
         "tiny",
         "ci",
         "english"
+      ]
+    },
+    {
+      "id": "z-image-turbo",
+      "name": "Z-Image-Turbo (Q4_K)",
+      "vendor": "Alibaba Tongyi (GGUF by stable-diffusion.cpp)",
+      "description": "Creates realistic pictures from text with 9 steps. Better looking results and more readable English and Chinese text in pictures than FLUX.2 klein 4B at a similar size, but it cannot edit pictures and ignores negative prompts. A GPU with 8 GB or more is recommended; on a CPU a picture takes many minutes.",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+      "capabilities": [
+        "image-gen"
+      ],
+      "driver": "sdcpp",
+      "model_ref": {
+        "recipe": "z-image-turbo",
+        "files": [
+          {
+            "role": "diffusion_model",
+            "url": "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/c61c0e422dc8b541b7548cf33a4ef8302b0f8085/z_image_turbo-Q4_K.gguf",
+            "sha256": "14b375ab4f226bc5378f68f37e899ef3c2242b8541e61e2bc1aff40976086fbd",
+            "filename": "z_image_turbo-Q4_K.gguf",
+            "size": 3864250304
+          },
+          {
+            "role": "llm",
+            "url": "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf",
+            "sha256": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a",
+            "filename": "Qwen3-4B-Q4_K_M.gguf",
+            "size": 2497281312
+          },
+          {
+            "role": "vae",
+            "url": "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors",
+            "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+            "filename": "flux1-ae.safetensors",
+            "size": 335304388
+          }
+        ]
+      },
+      "requirements": {
+        "ram_bytes": 8589934592,
+        "disk_bytes": 7516192768,
+        "prefers_gpu": true
+      },
+      "defaults": {
+        "cfg_scale": 1,
+        "height": 1024,
+        "max_megapixels": 2,
+        "steps": 9,
+        "width": 1024
+      },
+      "limits": {
+        "n": {
+          "max": 4
+        },
+        "steps": {
+          "max": 20
+        }
+      },
+      "tags": [
+        "image",
+        "gpu-recommended"
       ]
     }
   ]

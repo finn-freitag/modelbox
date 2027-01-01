@@ -1,5 +1,6 @@
 # AMD GPU overlay. Ollama uses ROCm (host needs the amdgpu / ROCm v7 kernel driver);
-# whisper.cpp has no published ROCm image, so it uses Vulkan.
+# whisper.cpp has no published ROCm image, so it uses Vulkan, like
+# stable-diffusion.cpp.
 #
 #   docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d
 #
@@ -16,5 +17,14 @@ services:
 
   whisper:
     image: ghcr.io/ggml-org/whisper.cpp:main-vulkan-96ec4d9823e9d0211944172da35f9f29134af990@sha256:f87a7e61473b9a2e08fe9b0db176d88e00968a6eac6dd3a7ca643c9859e29194
+    devices: ["/dev/dri"]
+    group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-992}"]
+
+  sdcpp: # only with the profile "images"; the base image is the Vulkan build
+    # Without --params-backend: sd-server decides what goes to the GPU.
+    command: ["--model-dir", "/models/sdcpp", "--listen-ip", "0.0.0.0", "--listen-port", "8368",
+      "--cors-origins", "http://sdcpp:8368",
+      "--no-media-view", "--dgl-dir", "/tmp/dgl", "--output-dir", "/tmp/output",
+      "--weight-residency-ttl", "600"]
     devices: ["/dev/dri"]
     group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-992}"]

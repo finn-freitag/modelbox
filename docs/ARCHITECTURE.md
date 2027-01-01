@@ -18,7 +18,9 @@ internal/pki/             CA, CSR signing, cert helpers, enrollment token format
 internal/catalog/         template schema, loader, validator (shared by dashboard + catalog-gen)
 internal/dashboard/...    dashboard packages (api, auth, store, gateway, mcp, nodesrv, scheduler, audit)
 internal/node/...         agent packages (agent core, reconciler, proxy, state, config)
-internal/drivers/         driver interface + ollama/, whispercpp/ implementations
+internal/drivers/         driver interface + ollama/, whispercpp/, sdcpp/ implementations
+internal/imageapi/        format of image jobs between dashboard and node
+internal/imgproc/         image decoding, scaling, masks, compositing, AI label
 internal/fsutil/          small shared helpers (atomic file writes)
 web/                      React 19 + Vite + TypeScript UI, embedded via go:embed (web/dist)
 templates/                one YAML per model template + generated catalog.json (also embedded)
@@ -171,10 +173,11 @@ vendor: Google
 description: ...
 license: Apache-2.0
 license_url: https://...
-capabilities: [chat, vision]          # chat|completion|vision|embeddings|ocr|stt|tools
+capabilities: [chat, vision]          # chat|completion|vision|embeddings|ocr|stt|tools|image-gen|image-edit
 driver: ollama
 model_ref: { name: "gemma4:e4b", digest: "sha256:..." }   # digest optional but preferred (manifest digest)
 # whispercpp: model_ref: { url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/<commit>/ggml-base.bin", sha256: "...", filename: ggml-base.bin }  sha256 REQUIRED
+# sdcpp: model_ref: { recipe: flux2-klein-4b, files: [{ role: diffusion_model, url: ..., sha256: ..., filename: ..., size: ... }, ...] }
 requirements: { ram: 6G, disk: 7G, vram: 0, prefers_gpu: true }
 defaults: { num_ctx: 8192, temperature: 0.7, keep_alive: 30m }      # driver option names
 limits:   { num_ctx: { max: 32768 } }                                 # bounds callers may not exceed
@@ -267,7 +270,7 @@ Each deployment has a URL-safe unique **slug** (e.g. `gemma4-e4b` or user-chosen
    `list_models` tool. Auth via bearer API key (`auth.RequireBearerToken`), Origin validation, request size limits.
    Binary input: base64 field with size cap (default 20 MiB) or `url` only if admin enables fetching (default off, SSRF!).
 4. **Request queueing** (as built, `gateway.Queue`): every call to a node waits for one of the deployment's slots on
-   that node = effective `num_parallel` of its node (admin limit, else reported ceiling, else 1; whisper.cpp always 1) + 1 (one
+   that node = effective `num_parallel` of its node (admin limit, else reported ceiling, else 1; whisper.cpp and stable-diffusion.cpp always 1) + 1 (one
    request queued in the backend so it never idles for a network round trip). Waiting happens on the dashboard,
    not in the backend's FIFO: when a slot frees, the waiter whose caller (API key; user for web sessions) runs
    the fewest requests on that model goes next, then the caller served least recently, then arrival order — a batch
@@ -369,7 +372,7 @@ As built (dashboard: `internal/dashboard/...`, `cmd/modelbox-dashboard`; details
   (`POST /load` with model path) — serialize model switches with a mutex; one whisper server per node in v1 (document).
 - State persisted atomically (`state.json`), graceful shutdown, structured slog logging, `/healthz` on a local-only port.
 
-As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispercpp}`):
+As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispercpp,sdcpp}`):
 - **Inference call contract (dashboard → node)**: `POST https://<advertise_url host:port>/d/{driver}/{upstream path}` over
   HTTP/2 with mTLS (`pki.NodeClientTLS(ca, dashboardClientCert, nodeID, revocationCheck)`, `ForceAttemptHTTP2`). Header
   **`X-Modelbox-Deployment: <deployment id>`** is mandatory on every request (exactly one, `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`);
@@ -409,6 +412,25 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
 - Dashboard limits vs Ollama env: `OLLAMA_MAX_LOADED_MODELS`/`OLLAMA_NUM_PARALLEL` come from the node `.env` (container
   restart needed); the compose file reports the same values as node ceilings so admins cannot set higher effective limits.
 
+### 9.1 Image models (`internal/drivers/sdcpp`, `gateway/images.go`, `gateway/jobs.go`)
+
+- Backend: `sd-server` of stable-diffusion.cpp. A model is a **recipe** (built into sd-server) and a set of files with
+  roles (diffusion model, text encoder, VAE, ...). Files are downloaded like whisper models (`drivers/filestore`:
+  sha256, resumable) into `<models_dir>/<directory of the role>/`. Deployments that need the same file share it; it is
+  deleted with the last one, and its size is counted once against the disk budget.
+- None of sd-server's own API is reachable from outside: some of its endpoints run scripts, read files or download
+  models. The dashboard posts an `imageapi.Request` to `/d/sdcpp/v1/images`; the driver (`ServeInference`) builds the
+  native job from it, answers with a stream of `imageapi.Event`s (one JSON object per line: queue, progress, result)
+  and cancels the job when the connection closes.
+- sd-server holds one model and runs one job at a time (`oneModel`), like whisper-server. It loads models per job and
+  unloads them after `--weight-residency-ttl`. It refuses unknown `Host` names (DNS rebinding), so its command line names
+  the compose service in `--cors-origins`.
+- The gateway does everything that does not need the model: it decides on the size, scales input and mask, converts
+  OpenAI's alpha masks, picks the seed (to be able to report it), composites for `keep_unmasked` and adds the AI
+  label. At most two requests do so at the same time, because decoded images are large.
+- `Prefer: respond-async` turns a request into a job in memory (`gateway.Jobs`). It takes over the concurrency slot of
+  its request and is bounded by 30 minutes instead of the queue and inference timeouts.
+
 ## 10. Deployment (docker compose)
 
 - `deploy/dashboard/docker-compose.yml`: `dashboard` (image `ghcr.io/finn-freitag/modelbox-dashboard`), `postgres:17-alpine`
@@ -419,7 +441,8 @@ As built (`internal/node`, `cmd/modelbox-node`, `internal/drivers/{ollama,whispe
   The root all-in-one compose also publishes 8080 on `127.0.0.1` only (plain HTTP quickstart). Third-party images are
   pinned by tag and digest.
 - `deploy/node/docker-compose.yml`: `node` (image `ghcr.io/finn-freitag/modelbox-node`), `ollama` (pinned `ollama/ollama:<tag>`,
-  `OLLAMA_NO_CLOUD=1`, volume for models, `mem_limit`), `whisper` (pinned ghcr.io/ggml-org/whisper.cpp tag by commit). Port 7444 only.
+  `OLLAMA_NO_CLOUD=1`, volume for models, `mem_limit`), `whisper` (pinned ghcr.io/ggml-org/whisper.cpp tag by commit),
+  and with the profile `images` `sdcpp` (stable-diffusion.cpp, Vulkan build, also used on CPUs; amd64 only). Port 7444 only.
   Overlays: `docker-compose.nvidia.yml` (deploy.resources.reservations.devices nvidia + cuda image tags), `docker-compose.amd.yml`
   (/dev/kfd,/dev/dri + rocm tags), `docker-compose.intel.yml` (/dev/dri, vulkan tags).
 - Root `docker-compose.yml` = all-in-one quickstart (dashboard + postgres + one local node + ollama + whisper) for single-host setups.

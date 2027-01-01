@@ -221,6 +221,112 @@ console.log((await res.json()).text)`,
     })
   }
 
+  if (caps.has('image-gen')) {
+    out.push({
+      id: 'openai-image',
+      title: 'Create an image (OpenAI-compatible)',
+      description: 'Returns base64 data. Any option of the schema can be added in an `options` object. Creating an image can take minutes on a CPU: raise the timeout of your client or use a background job (next example).',
+      code: {
+        curl: `curl ${v1}/images/generations \\
+  ${auth} \\
+  -H "Content-Type: application/json" \\
+  -d '{"model": "${m.slug}", "prompt": "A red fox in a snowy forest, photo", "size": "1024x1024"}' \\
+  | jq -r '.data[0].b64_json' | base64 -d > fox.png`,
+        python: `import base64, os
+from openai import OpenAI
+
+client = OpenAI(base_url="${v1}", api_key=os.environ["${KEY_ENV}"], timeout=1800)
+img = client.images.generate(model="${m.slug}", prompt="A red fox in a snowy forest, photo", size="1024x1024")
+open("fox.png", "wb").write(base64.b64decode(img.data[0].b64_json))`,
+        javascript: `import fs from 'node:fs'
+import OpenAI from 'openai'
+
+const client = new OpenAI({ baseURL: '${v1}', apiKey: process.env.${KEY_ENV}, timeout: 1800_000 })
+const img = await client.images.generate({ model: '${m.slug}', prompt: 'A red fox in a snowy forest, photo', size: '1024x1024' })
+fs.writeFileSync('fox.png', Buffer.from(img.data[0].b64_json, 'base64'))`,
+      },
+    })
+    out.push({
+      id: 'native-image-job',
+      title: 'Create an image in the background (native API)',
+      description: 'With the header `Prefer: respond-async` the request returns at once. Poll the job for its progress; the result is kept for 10 minutes. `DELETE` cancels a job.',
+      code: {
+        curl: `JOB=$(curl -s ${native}/images/generate \\
+  ${auth} \\
+  -H "Content-Type: application/json" -H "Prefer: respond-async" \\
+  -d '{"prompt": "A red fox in a snowy forest, photo"}' | jq -r .id)
+# repeat until "status" is "done"
+curl ${base}/api/v1/jobs/$JOB ${auth}`,
+        python: `import base64, os, time, requests
+
+s = requests.Session()
+s.headers["Authorization"] = f"Bearer {os.environ['${KEY_ENV}']}"
+job = s.post("${native}/images/generate", headers={"Prefer": "respond-async"},
+             json={"prompt": "A red fox in a snowy forest, photo"}).json()
+while job["status"] in ("queued", "running"):
+    time.sleep(2)
+    job = s.get(f"${base}/api/v1/jobs/{job['id']}").json()
+    print(job["status"], job.get("progress"))
+open("fox.png", "wb").write(base64.b64decode(job["result"]["images"][0]["b64_json"]))`,
+        javascript: `import fs from 'node:fs'
+
+const headers = { Authorization: \`Bearer \${process.env.${KEY_ENV}}\` }
+let job = await (await fetch('${native}/images/generate', {
+  method: 'POST',
+  headers: { ...headers, 'Content-Type': 'application/json', Prefer: 'respond-async' },
+  body: JSON.stringify({ prompt: 'A red fox in a snowy forest, photo' }),
+})).json()
+while (job.status === 'queued' || job.status === 'running') {
+  await new Promise((r) => setTimeout(r, 2000))
+  job = await (await fetch(\`${base}/api/v1/jobs/\${job.id}\`, { headers })).json()
+}
+fs.writeFileSync('fox.png', Buffer.from(job.result.images[0].b64_json, 'base64'))`,
+      },
+    })
+  }
+
+  if (caps.has('image-edit')) {
+    out.push({
+      id: 'native-image-edit',
+      title: 'Edit an image (native API)',
+      description:
+        'White areas of the optional mask are redrawn. `keep_unmasked` copies everything else unchanged from the original. Further `image` fields are references. The OpenAI-compatible endpoint is `/v1/images/edits`; there the transparent areas of the mask are redrawn.',
+      code: {
+        curl: `curl ${native}/images/edit \\
+  ${auth} \\
+  -F image=@room.png \\
+  -F mask=@mask.png -F keep_unmasked=true \\
+  -F prompt="Replace the plant with a blue vase" \\
+  | jq -r '.images[0].b64_json' | base64 -d > edited.png`,
+        python: `import base64, os, requests
+
+with open("room.png", "rb") as image, open("mask.png", "rb") as mask:
+    r = requests.post(
+        "${native}/images/edit",
+        headers={"Authorization": f"Bearer {os.environ['${KEY_ENV}']}"},
+        files={"image": image, "mask": mask},
+        data={"prompt": "Replace the plant with a blue vase", "keep_unmasked": "true"},
+        timeout=1800,
+    )
+r.raise_for_status()
+open("edited.png", "wb").write(base64.b64decode(r.json()["images"][0]["b64_json"]))`,
+        javascript: `import fs from 'node:fs'
+
+const form = new FormData()
+form.append('image', new Blob([fs.readFileSync('room.png')]), 'room.png')
+form.append('mask', new Blob([fs.readFileSync('mask.png')]), 'mask.png')
+form.append('keep_unmasked', 'true')
+form.append('prompt', 'Replace the plant with a blue vase')
+const res = await fetch('${native}/images/edit', {
+  method: 'POST',
+  headers: { Authorization: \`Bearer \${process.env.${KEY_ENV}}\` },
+  body: form,
+})
+fs.writeFileSync('edited.png', Buffer.from((await res.json()).images[0].b64_json, 'base64'))`,
+      },
+    })
+  }
+
   if (caps.has('stt')) {
     out.push({
       id: 'openai-transcription',
@@ -343,7 +449,7 @@ export function mcpConfig(client: McpClient, base: string, slug?: string): { cod
 export type GpuKind = 'none' | 'nvidia' | 'amd' | 'intel'
 
 /** Shell commands to set up a node with docker compose and the given enrollment token. */
-export function nodeSetupCommands(token: string, grpcEndpoint: string, gpu: GpuKind = 'none', repoRaw = 'https://raw.githubusercontent.com/finn-freitag/modelbox/main/deploy/node'): string {
+export function nodeSetupCommands(token: string, grpcEndpoint: string, gpu: GpuKind = 'none', images = false, repoRaw = 'https://raw.githubusercontent.com/finn-freitag/modelbox/main/deploy/node'): string {
   const files = ['docker-compose.yml', ...(gpu !== 'none' ? [`docker-compose.${gpu}.yml`] : [])]
   const fArgs = gpu !== 'none' ? ` -f docker-compose.yml -f docker-compose.${gpu}.yml` : ''
   return [
@@ -356,6 +462,7 @@ export function nodeSetupCommands(token: string, grpcEndpoint: string, gpu: GpuK
     `MODELBOX_NODE_ENROLL_TOKEN=${token}`,
     '# Address the dashboard uses to reach this node (port 7444), e.g. https://192.168.1.20:7444',
     'MODELBOX_NODE_ADVERTISE_URL=https://<this-node-ip>:7444',
+    ...(images ? ['# Image models (stable-diffusion.cpp)', 'COMPOSE_PROFILES=images', 'MODELBOX_NODE_DRIVERS=ollama,whispercpp,sdcpp'] : []),
     'ENV',
     'chmod 600 .env',
     '',

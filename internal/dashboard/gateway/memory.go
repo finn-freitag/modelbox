@@ -30,6 +30,12 @@ type modelUse struct {
 	gpu    bool  // expected to be loaded into VRAM
 }
 
+// oneModel reports whether a driver's backend holds a single model, which it
+// replaces when another one is needed, and processes one request at a time.
+func oneModel(driver string) bool {
+	return driver == catalog.DriverWhisperCPP || driver == catalog.DriverSDCPP
+}
+
 func loadedKey(driver, model string) string {
 	if driver == "ollama" {
 		model = catalog.NormalizeOllamaName(model)
@@ -38,12 +44,7 @@ func loadedKey(driver, model string) string {
 }
 
 func newModelUse(d *store.Deployment, n *store.Node) modelUse {
-	ref := d.Template.ModelRef
-	name := ref.Name
-	if ref.IsFile() {
-		name = ref.Filename
-	}
-	u := modelUse{key: loadedKey(d.Driver, name), driver: d.Driver, bytes: d.Template.Requirements.RAM.Bytes()}
+	u := modelUse{key: loadedKey(d.Driver, d.Template.ModelRef.Key()), driver: d.Driver, bytes: d.Template.Requirements.RAM.Bytes()}
 	u.gpu = d.Driver == "ollama" && len(n.Hardware.GPUs) > 0 && core.NodeCapacity(n).VRAM > 0 && !cpuOnly(d)
 	return u
 }
@@ -142,8 +143,8 @@ func (q *Queue) roomLocked(t *Target) room {
 			if busyOnly && !r.busy {
 				continue
 			}
-			if r.driver == "whispercpp" && t.use.driver == "whispercpp" {
-				continue // whisper-server holds one model: it is replaced
+			if r.driver == t.use.driver && oneModel(r.driver) {
+				continue // it is replaced
 			}
 			ram += r.ram
 			vram += r.vram

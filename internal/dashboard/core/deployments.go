@@ -104,16 +104,13 @@ func (c *Core) resolveTemplate(a Actor, in *DeploymentInput) (catalog.Template, 
 		cm := in.Custom
 		name := trimLen(cm.Name, 100)
 		if name == "" {
-			name = cm.ModelRef.Name
-			if name == "" {
-				name = cm.ModelRef.Filename
-			}
+			name = trimLen(customBase(cm.ModelRef), 100)
 		}
 		id := in.Slug
 		if id == "" {
-			base := cm.ModelRef.Name
-			if base == "" {
-				base = strings.TrimSuffix(strings.TrimSuffix(cm.ModelRef.Filename, ".bin"), ".gguf")
+			base := customBase(cm.ModelRef)
+			for _, ext := range []string{".bin", ".gguf", ".safetensors"} {
+				base = strings.TrimSuffix(base, ext)
 			}
 			base = strings.Trim(slugSanitize.ReplaceAllString(strings.ToLower(strings.ReplaceAll(base, ":", "-")), "-"), "-.")
 			if len(base) > 50 {
@@ -133,6 +130,29 @@ func (c *Core) resolveTemplate(a Actor, in *DeploymentInput) (catalog.Template, 
 		return t, nil, nil
 	}
 	return catalog.Template{}, nil, apierr.New(apierr.Validation, "template_id or custom is required")
+}
+
+// customBase is the name of the model a custom reference is about: for
+// several files the main one.
+func customBase(ref catalog.ModelRef) string {
+	name, _, _ := strings.Cut(ref.Key(), "+")
+	return name
+}
+
+// fileConflict returns the name of a file two models store under the same
+// name with different contents.
+func fileConflict(a, b catalog.ModelRef) string {
+	if a.IsFile() && b.IsFile() && a.Filename == b.Filename && a.SHA256 != b.SHA256 {
+		return a.Filename
+	}
+	for _, x := range a.Files {
+		for _, y := range b.Files {
+			if x.Filename == y.Filename && x.SHA256 != y.SHA256 && catalog.SDCPPRoles[x.Role] == catalog.SDCPPRoles[y.Role] {
+				return x.Filename
+			}
+		}
+	}
+	return ""
 }
 
 // validateOptions validates deployment defaults/limits against the template
@@ -406,17 +426,19 @@ func (c *Core) CreateDeployment(ctx context.Context, a Actor, in DeploymentInput
 	} else if taken {
 		return nil, apierr.New(apierr.Conflict, "slug %q is already in use", slug)
 	}
-	if t.ModelRef.IsFile() {
-		// Nodes store whisper files by name: two deployments must not use the
-		// same file name for different content.
+	if t.ModelRef.IsFile() || len(t.ModelRef.Files) > 0 {
+		// Nodes store files by name: two deployments must not use the same
+		// file name for different content.
 		all, err := q.ListDeployments(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for _, o := range all {
-			r := o.Template.ModelRef
-			if r.IsFile() && r.Filename == t.ModelRef.Filename && r.SHA256 != t.ModelRef.SHA256 {
-				return nil, apierr.New(apierr.Conflict, "deployment %q already uses file name %q with a different sha256", o.Slug, r.Filename)
+			if o.Driver != t.Driver {
+				continue
+			}
+			if name := fileConflict(o.Template.ModelRef, t.ModelRef); name != "" {
+				return nil, apierr.New(apierr.Conflict, "deployment %q already uses file name %q with a different sha256", o.Slug, name)
 			}
 		}
 	}
@@ -851,9 +873,16 @@ func (c *Core) deploymentProto(d *store.Deployment, n *store.Node, rev int64) *m
 	if d.TemplateID != nil {
 		p.TemplateId = *d.TemplateID
 	}
-	if t.ModelRef.IsFile() {
+	switch {
+	case len(t.ModelRef.Files) > 0:
+		set := &modelboxv1.FileSet{Recipe: t.ModelRef.Recipe}
+		for _, f := range t.ModelRef.Files {
+			set.Files = append(set.Files, &modelboxv1.FileModel{Role: f.Role, Url: f.URL, Sha256: f.SHA256, Filename: f.Filename, SizeBytes: f.Size})
+		}
+		p.ModelRef = &modelboxv1.ModelRef{Ref: &modelboxv1.ModelRef_Files{Files: set}}
+	case t.ModelRef.IsFile():
 		p.ModelRef = &modelboxv1.ModelRef{Ref: &modelboxv1.ModelRef_File{File: &modelboxv1.FileModel{Url: t.ModelRef.URL, Sha256: t.ModelRef.SHA256, Filename: t.ModelRef.Filename}}}
-	} else {
+	default:
 		p.ModelRef = &modelboxv1.ModelRef{Ref: &modelboxv1.ModelRef_Ollama{Ollama: &modelboxv1.OllamaModel{Name: t.ModelRef.Name, Digest: t.ModelRef.Digest}}}
 	}
 	p.LoadParams = loadParams(d.Driver, c.effectiveDefaults(d, n))

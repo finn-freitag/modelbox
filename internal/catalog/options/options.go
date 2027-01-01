@@ -1,6 +1,6 @@
 // Package options defines the per-driver schema of adjustable model options
-// (ollama sampling/runner options, whisper.cpp decoding parameters) and the
-// rules for combining them:
+// (ollama sampling/runner options, whisper.cpp decoding parameters, image
+// generation parameters) and the rules for combining them:
 //
 //	template defaults → deployment defaults → request options
 //
@@ -51,6 +51,7 @@ const (
 	PlacementOptions Placement = "options" // ollama "options" object
 	PlacementRequest Placement = "request" // ollama top-level request field
 	PlacementForm    Placement = "form"    // whisper.cpp multipart form field
+	PlacementImage   Placement = "image"   // options of an image job (sdcpp)
 )
 
 // Spec describes one adjustable option of a driver.
@@ -91,7 +92,7 @@ var registry = map[string]map[string]Spec{}
 var patterns = map[string]*regexp.Regexp{}
 
 func init() {
-	for driver, list := range map[string][]Spec{DriverOllama: ollamaSpecs, DriverWhisperCPP: whisperSpecs} {
+	for driver, list := range map[string][]Spec{DriverOllama: ollamaSpecs, DriverWhisperCPP: whisperSpecs, DriverSDCPP: sdcppSpecs} {
 		m := make(map[string]Spec, len(list))
 		for _, s := range list {
 			if _, dup := m[s.Name]; dup {
